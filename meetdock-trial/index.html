@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MeetDock お試し用サンプル会議</title>
+<meta name="description" content="MeetDock-Soloを試すための、5分後に始まるサンプル会議のICSファイルを作るページです。">
+<style>
+  :root { --teal: #0D8F9F; --teal-dark: #0A7582; --amber: #E8B33D; --ink: #17252B; --muted: #52666D; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+         margin: 0; padding: 32px 16px; line-height: 1.8; color: var(--ink); background: #F2F8F9; }
+  main { max-width: 640px; margin: 0 auto; background: #fff; border: 1px solid #CFE3E8;
+         border-radius: 16px; padding: 32px 28px; }
+  .rule { width: 56px; height: 6px; border-radius: 3px; background: var(--amber); margin-bottom: 20px; }
+  h1 { font-size: 24px; line-height: 1.4; margin: 0 0 12px; }
+  p { margin: 0 0 16px; }
+  button { font: inherit; font-weight: 700; color: #fff; background: var(--teal); border: 0;
+           border-radius: 10px; padding: 14px 22px; cursor: pointer; }
+  button:hover, button:focus-visible { background: var(--teal-dark); }
+  #result { min-height: 1.8em; font-weight: 700; color: var(--teal-dark); }
+  ol { padding-left: 1.4em; margin: 0 0 16px; }
+  li { margin-bottom: 6px; }
+  code { background: #EEF5F6; border-radius: 4px; padding: 1px 6px; }
+  .note { color: var(--muted); font-size: 14px; }
+  .warn { border-left: 4px solid var(--amber); background: #FDF8EC; padding: 10px 14px; border-radius: 0 8px 8px 0; }
+</style>
+</head>
+<body>
+<main>
+  <div class="rule" aria-hidden="true"></div>
+  <h1>MeetDock お試し用サンプル会議</h1>
+  <p>ボタンを押すと、今から5分後に始まり、3分で終わるサンプル会議の
+     ICSファイル（<code>meetdock-trial.ics</code>）を作ってダウンロードします。
+     MeetDock-Soloのカウントダウンと通知を、実際の会議を待たずに確かめられます。</p>
+  <p><button id="download" type="button">サンプルICSをダウンロード</button></p>
+  <p id="result" aria-live="polite"></p>
+  <ol>
+    <li>ダウンロードした <code>meetdock-trial.ics</code> を、VS Code（またはKiro）のMeetDockへドラッグします。</li>
+    <li>残り時間のカウントダウンが見えたら成功です。そのまま待つと、開始前に通知も来ます。</li>
+    <li>試し終わったら、MeetDockからサンプル会議を削除してください。</li>
+  </ol>
+  <p class="warn">サンプル会議のタイトルには「試したら削除」と入れてあります。
+     本物の会議と間違えないよう、確認が終わったら削除してください。</p>
+  <p class="note">このページはサーバーへ何も送信しません。ICSはブラウザの中だけで生成します。
+     もう一度試したいときは、ボタンを押し直せば、その時点から5分後の会議を新しく作れます。</p>
+</main>
+<script>
+function formatUtc(date) {
+  return date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+}
+
+function buildIcs(now) {
+  var start = new Date(now.getTime() + 5 * 60 * 1000);
+  var end = new Date(start.getTime() + 3 * 60 * 1000);
+  var lines = [
+    'BEGIN:VCALENDAR',
+    'PRODID:-//MeetDock Trial//ICS Generator//JA',
+    'VERSION:2.0',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    'BEGIN:VEVENT',
+    'UID:meetdock-trial-' + now.getTime() + '@example.invalid',
+    'DTSTAMP:' + formatUtc(now),
+    'DTSTART:' + formatUtc(start),
+    'DTEND:' + formatUtc(end),
+    'SUMMARY:5分後に始まるサンプル会議（試したら削除）',
+    'DESCRIPTION:MeetDockのお試し用サンプル会議です。カウントダウンと通知を確認したら削除してください。',
+    'LOCATION:オンライン',
+    'STATUS:CONFIRMED',
+    'END:VEVENT',
+    'END:VCALENDAR',
+    ''
+  ];
+  return { text: lines.join('\r\n'), start: start, end: end };
+}
+
+document.getElementById('download').addEventListener('click', function () {
+  var built = buildIcs(new Date());
+  var blob = new Blob([built.text], { type: 'text/calendar;charset=utf-8' });
+  var url = URL.createObjectURL(blob);
+  var link = document.createElement('a');
+  link.href = url;
+  link.download = 'meetdock-trial.ics';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  document.getElementById('result').textContent =
+    '開始時刻 ' + built.start.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) +
+    ' のサンプルICSを作りました。MeetDockへドラッグしてください。';
+});
+</script>
+</body>
+</html>
