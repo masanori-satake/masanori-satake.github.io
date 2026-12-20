@@ -41,7 +41,8 @@
     <li>試し終わったら、MeetDockからサンプル会議を削除してください。</li>
   </ol>
   <p class="warn">サンプル会議のタイトルには「試したら削除」と入れてあります。
-     本物の会議と間違えないよう、確認が終わったら削除してください。</p>
+     本物の会議と間違えないよう、確認が終わったら削除してください。
+     サンプル会議なので、参加URLはダミーです。実際の会議にはつながりません。</p>
   <p class="note">このページはサーバーへ何も送信しません。ICSはブラウザの中だけで生成します。
      もう一度試したいときは、ボタンを押し直せば、その時点から5分後の会議を新しく作れます。</p>
 </main>
@@ -65,7 +66,8 @@ function buildIcs(now) {
     'DTSTART:' + formatUtc(start),
     'DTEND:' + formatUtc(end),
     'SUMMARY:5分後に始まるサンプル会議（試したら削除）',
-    'DESCRIPTION:MeetDockのお試し用サンプル会議です。カウントダウンと通知を確認したら削除してください。',
+    'DESCRIPTION:MeetDockのお試し用サンプル会議です。参加URLはダミーで、実際の会議にはつながりません。カウントダウンと通知を確認したら削除してください。',
+    'URL:https://teams.microsoft.com/meet/00000000000000?p=MeetDockTrialDummy',
     'LOCATION:オンライン',
     'STATUS:CONFIRMED',
     'END:VEVENT',
