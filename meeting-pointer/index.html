@@ -1440,6 +1440,27 @@ window.MP_PUSHER_CONFIG = {
     'Pusher設定が未完了です。専用Pusherアプリのsecretを' +
     'pusher-config.jsへ入れてから、もう一度試してください。';
 
+  // Non-secret fingerprint of the Pusher settings, for the on-screen
+  // diagnostic: app id, the head of the (public) key, cluster, and
+  // the head of the channel hash. If the host extension and the
+  // participant page point at different Pusher apps (for example an
+  // old extension build still carrying another app's settings),
+  // both sides can show "subscribed" and "sent" while nothing is
+  // ever delivered; comparing these fingerprints on the two
+  // screens tells that apart from a delivery problem. The secret
+  // itself is never included.
+  function configFingerprint(config, channel) {
+    const cfg = config || (typeof window !== 'undefined'
+      ? window.MP_PUSHER_CONFIG : null) || {};
+    const channelHead = channel
+      ? String(channel).replace(/^private-meeting-pointer-/, '').slice(0, 8)
+      : '?';
+    return 'app=' + (cfg.appId || '?') +
+      ' key=' + String(cfg.key || '?').slice(0, 6) + '…' +
+      ' cluster=' + (cfg.cluster || '?') +
+      ' ch=' + channelHead;
+  }
+
   function isConfigComplete(config) {
     const cfg = config || (typeof window !== 'undefined'
       ? window.MP_PUSHER_CONFIG : null);
@@ -1907,6 +1928,11 @@ window.MP_PUSHER_CONFIG = {
     let closed = false;
     const unsubscribe = transport.subscribe(channel, async (envelope) => {
       if (closed) return;
+      // Count every signal that physically arrived on this channel,
+      // before decryption/filtering, so "nothing arrived at all"
+      // (different app/channel) is distinguishable from "arrived
+      // but could not be read".
+      if (options.onRawEvent) options.onRawEvent();
       let payload;
       try {
         payload = await decryptPayload(envelope, code);
@@ -1947,6 +1973,7 @@ window.MP_PUSHER_CONFIG = {
     SECRET_PLACEHOLDER,
     CONFIG_INCOMPLETE_MESSAGE,
     isConfigComplete,
+    configFingerprint,
     generateJoinCode,
     randomId,
     channelForCode,
@@ -2301,6 +2328,9 @@ window.MP_PUSHER_CONFIG = {
   const pusherJoinStatus = document.getElementById('pusher-join-status');
   const pusherDiagnostic = document.getElementById('pusher-diagnostic');
   let pusherSendCount = 0;
+  let pusherRawReceived = 0;
+  let pusherHostPresence = 0;
+  let pusherFingerprint = '';
   const pusherConfigWarning =
     document.getElementById('pusher-config-warning');
   const pusherConfigComplete = !!(
@@ -2796,7 +2826,16 @@ window.MP_PUSHER_CONFIG = {
   // payload problems from a screenshot, without raw English alone.
   function showPusherDiagnostic(text) {
     if (!pusherDiagnostic) return;
-    pusherDiagnostic.textContent = text ? '診断: ' + text : '';
+    // Always append the non-secret settings fingerprint and the
+    // raw/presence counts: comparing this line with the host's
+    // diagnostic separates "different Pusher app/channel" from
+    // "same channel but delivery failing" (2026-12-22 real device:
+    // both sides subscribed/sent, nothing arrived).
+    const suffix = (pusherFingerprint
+      ? ' / 設定=' + pusherFingerprint : '') +
+      ' / 受信信号(生)=' + pusherRawReceived + '件' +
+      ' / ホスト生存信号=' + pusherHostPresence + '件';
+    pusherDiagnostic.textContent = text ? '診断: ' + text + suffix : '';
     pusherDiagnostic.hidden = !text;
   }
   function pusherDetailText(detail) {
@@ -2834,6 +2873,9 @@ window.MP_PUSHER_CONFIG = {
     signalReceivedCount = 0;
     signalDecryptErrorCount = 0;
     signalFilteredCount = 0;
+    pusherRawReceived = 0;
+    pusherHostPresence = 0;
+    pusherFingerprint = '';
     lastSignalKind = '';
     pusherJoinStatus.textContent = 'ホストへ接続しています…';
     setConnectStatus('接続中…（Pusher方式）');
@@ -2899,6 +2941,7 @@ window.MP_PUSHER_CONFIG = {
             resetJoinCodeEntry();
           }
         },
+        onRawEvent: () => { pusherRawReceived++; },
         onDecryptError: () => {
           // Never drop silently: a host offer that cannot be
           // decrypted looks exactly like "no response" otherwise.
@@ -2911,6 +2954,17 @@ window.MP_PUSHER_CONFIG = {
             ' / 対象外=' + signalFilteredCount + '件');
         },
         onMessage: async (payload) => {
+          if (payload && payload.kind === 'host-presence') {
+            pusherHostPresence++;
+            if (!acknowledged) {
+              showPusherDiagnostic(
+                '参加申し込み送信=' + pusherSendCount + '回 / ' +
+                'ホスト応答=待ち / 受信信号=' + signalReceivedCount +
+                '件 / 復号失敗=' + signalDecryptErrorCount + '件' +
+                ' / 対象外=' + signalFilteredCount + '件');
+            }
+            return;
+          }
           signalReceivedCount++;
           lastSignalKind = String(payload && payload.kind || '不明');
           if (!payload || payload.to !== identity.ownerId ||
@@ -3038,6 +3092,8 @@ window.MP_PUSHER_CONFIG = {
       return;
     }
     pusherSendCount = 0;
+    pusherFingerprint = window.MPPusherSignaling.configFingerprint(
+      null, pusherClient && pusherClient.channel);
     const sendRequest = () => {
       if (!pusherClient || acknowledged) return;
       pusherClient.send({
@@ -3055,7 +3111,13 @@ window.MP_PUSHER_CONFIG = {
         preferredColor: identity.color,
         preferredName: identity.nameCustom ? identity.name : '',
         nameCustom: !!identity.nameCustom,
-        kind: identity.kind || 'human',
+        // NOT `kind`: that field is the signal kind ('join-request'
+        // above). A second `kind` key here silently overwrote it
+        // with 'human', and the host dropped every join request as
+        // an unknown signal (real device 2026-12-22: both sides
+        // subscribed, participant sent, host received nothing it
+        // recognised).
+        participantKind: identity.kind || 'human',
       }).then(() => {
         pusherSendCount++;
         showPusherDiagnostic(
