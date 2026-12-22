@@ -127,6 +127,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 }
 #page-list .page-tab.comments-disabled .tab-title,
 #page-list .page-tab.tab-closed .tab-title { opacity: 0.65; }
+#page-list .page-tab.share-stopped .tab-title { opacity: 0.65; }
 #follow-button { flex: none; margin-bottom: 6px; }
 #session-banner {
   background: #37474f; color: #eceff1; text-align: center;
@@ -288,6 +289,62 @@ button:disabled { opacity: 0.45; cursor: default; }
   background: #e0f2f1; color: #00695c; font-size: 13px; font-weight: bold;
 }
 
+/* Chrome edition: Material Design 3 dark surface and button hierarchy.
+   The stage stays dark so the shared screen remains the visual focus. */
+:root {
+  --md-primary:#c4c2ff; --md-on-primary:#25235f;
+  --md-primary-container:#3b3975; --md-on-primary-container:#e3e0ff;
+  --md-secondary-container:#45435f; --md-on-secondary-container:#e3e0f9;
+  --md-surface:#141318; --md-surface-container:#211f26;
+  --md-surface-container-high:#2b2930;
+  --md-on-surface:#e6e1e5; --md-on-surface-variant:#c9c5d0;
+  --md-outline:#938f99; --md-error:#ffb4ab;
+}
+body { background:var(--md-surface); color:var(--md-on-surface); font-family:Roboto,"Noto Sans JP",sans-serif; }
+#toolbar { background:var(--md-surface-container); padding:10px 14px; box-shadow:0 1px 3px rgba(0,0,0,.35); }
+button {
+  min-height:36px; padding:7px 14px; border-radius:999px;
+  border:1px solid transparent; background:var(--md-surface-container-high);
+  color:var(--md-on-surface); font-weight:600; letter-spacing:.01em;
+}
+button:hover { background:#36343b; }
+button.active { background:var(--md-primary-container); border-color:transparent; color:var(--md-on-primary-container); }
+button.filled { background:var(--md-primary); color:var(--md-on-primary); }
+button.filled:hover { background:#d2d0ff; }
+button.tonal { background:var(--md-secondary-container); color:var(--md-on-secondary-container); }
+button.outlined { background:transparent; border-color:var(--md-outline); color:var(--md-primary); }
+button.danger-outlined { background:transparent; border-color:var(--md-error); color:var(--md-error); }
+button.destructive { margin-top:14px; }
+button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible { outline:3px solid rgba(196,194,255,.45); outline-offset:2px; }
+#name-input { min-height:36px; border-radius:999px; background:var(--md-surface); color:var(--md-on-surface); padding:7px 14px; }
+#name-gate { background:rgba(20,19,24,.96); }
+#name-gate-card { background:var(--md-surface-container); border-radius:28px; padding:28px; box-shadow:0 8px 32px rgba(0,0,0,.5); }
+#name-gate-help,#name-gate-card label,.status,.connect-body label,#manual-connect-panel summary { color:var(--md-on-surface-variant); }
+#name-gate-input,.join-digit-input { border-color:var(--md-outline); border-radius:12px; background:var(--md-surface); color:var(--md-on-surface); }
+#name-gate-input:focus,.join-digit-input:focus { border-color:var(--md-primary); box-shadow:0 0 0 2px rgba(196,194,255,.3); }
+#name-gate-button { background:var(--md-primary); border-color:transparent; color:var(--md-on-primary); border-radius:999px; min-height:44px; }
+#page-bar { background:var(--md-surface); }
+#page-list .page-tab { background:var(--md-surface-container-high); color:var(--md-on-surface-variant); border-radius:14px 14px 0 0; }
+#page-list .page-tab:hover { background:#36343b; }
+#page-list .page-tab.viewing { background:var(--md-primary-container); color:var(--md-on-primary-container); }
+#page-list .tab-host-dot { background:#ffb59d; box-shadow:0 0 0 2px rgba(255,181,157,.3); }
+#page-list .tab-host-label { background:#ffb59d; color:#5f1500; border-radius:999px; }
+#connect-panel,#roster-bar { background:var(--md-surface-container); border-radius:20px; }
+#presence-notice { background:var(--md-primary-container); color:var(--md-on-primary-container); border-radius:16px; }
+#session-banner { background:var(--md-surface-container-high); color:var(--md-on-surface); }
+#session-banner-detail { color:var(--md-on-surface-variant); }
+#hidden-banner { background:#ffdfa0; color:#261900; }
+#comments-banner { background:#c9c5d0; color:#1d1b20; }
+#copy-toast { background:var(--md-primary-container); color:var(--md-on-primary-container); }
+#stage-wrap { background:#0f0e13; border-radius:20px; }
+#stage { background:#1d1b20; border-radius:12px; overflow:hidden; }
+#viewer-panel { background:rgba(33,31,38,.88); color:var(--md-on-surface); border:1px solid rgba(230,225,229,.18); padding:6px 10px; }
+.mp-viewer-chip { background:rgba(230,225,229,.16); color:var(--md-on-surface); padding:3px 10px 3px 7px; }
+.mp-viewer-chip.elsewhere { background:rgba(230,225,229,.08); color:rgba(230,225,229,.62); }
+#sticky-editor { border-color:var(--md-primary); border-radius:8px; }
+#placeholder,#hint { color:var(--md-on-surface-variant); }
+.connect-body textarea { border-radius:12px; background:var(--md-surface); color:var(--md-on-surface); border:1px solid var(--md-outline); }
+
 </style>
 </head>
 <body>
@@ -324,7 +381,7 @@ button:disabled { opacity: 0.45; cursor: default; }
     <label class="color-label">色
       <input id="color-input" type="color" value="#e53935">
     </label>
-    <button id="delete-button" disabled>削除</button>
+    <button id="delete-button" class="danger-outlined" disabled>削除</button>
   </div>
   <div class="group zoom-controls" role="group" aria-label="画面の表示倍率">
     <button id="zoom-out-button" title="縮小（100%まで）" aria-label="縮小">−</button>
@@ -333,9 +390,9 @@ button:disabled { opacity: 0.45; cursor: default; }
   </div>
   <div class="group">
     <button id="viewer-toggle-button" class="active" title="この画面を見ている人の名前チップを表示／非表示">見ている人</button>
-    <button id="agent-request-button" title="エージェントとのチャットに貼る依頼文の雛形をコピー">エージェントに依頼</button>
-    <button id="export-json-button" title="注釈一覧をJSONで保存">JSON保存</button>
-    <button id="export-png-button" title="画面と注釈を合成したPNGを保存">PNG保存</button>
+    <button id="agent-request-button" class="tonal" title="エージェントとのチャットに貼る依頼文の雛形をコピー">エージェントに依頼</button>
+    <button id="export-json-button" class="outlined" title="注釈一覧をJSONで保存">JSON保存</button>
+    <button id="export-png-button" class="outlined" title="画面と注釈を合成したPNGを保存">PNG保存</button>
   </div>
   <div class="group status">
     <span id="status-text">接続中…</span>
@@ -364,7 +421,7 @@ button:disabled { opacity: 0.45; cursor: default; }
       <input type="text" pattern="[0-9]*" inputmode="numeric" maxlength="1" class="join-digit-input" aria-label="参加コード 5桁目" autocomplete="off">
       <input type="text" pattern="[0-9]*" inputmode="numeric" maxlength="1" class="join-digit-input" aria-label="参加コード 6桁目" autocomplete="off">
     </div>
-    <button id="join-pusher-button">参加する</button>
+    <button id="join-pusher-button" class="filled">参加する</button>
     <p id="pusher-join-status"></p>
     <details id="manual-connect-panel">
       <summary>接続コード手渡し方式（予備）</summary>
@@ -373,13 +430,13 @@ button:disabled { opacity: 0.45; cursor: default; }
       <label>招待コード（ホストから受け取る）
         <textarea id="invite-code" rows="3" placeholder="MP1. で始まるコードを貼ってください"></textarea>
       </label>
-      <button id="make-answer-button">返信コードを作る</button>
+      <button id="make-answer-button" class="tonal">返信コードを作る</button>
       <label>返信コード（ホストへ送り返す）
         <textarea id="answer-code" rows="3" readonly></textarea>
       </label>
-      <button id="copy-answer-button" disabled>返信コードをコピー</button>
+      <button id="copy-answer-button" class="outlined" disabled>返信コードをコピー</button>
     </details>
-    <button id="disconnect-button" disabled>切断する</button>
+    <button id="disconnect-button" class="danger-outlined destructive" disabled>切断する</button>
   </div>
 </details>
 <div id="roster-bar" hidden>参加者: <span id="roster-list"></span></div>
@@ -2196,10 +2253,10 @@ window.MP_PUSHER_CONFIG = {
     // Host first: whether the host is presenting this page right now.
     if (currentPageId && currentPageId === viewingPageId) {
       viewerChips.appendChild(
-        viewerChip('host', 'ホスト表示中', '#e8b33d', false));
+        viewerChip('host', 'ホスト表示中', '#ffb59d', false));
     } else if (currentPageId) {
       viewerChips.appendChild(
-        viewerChip('host', 'ホストは別タブ', '#e8b33d', true));
+        viewerChip('host', 'ホストは別タブ', '#ffb59d', true));
     }
     const here = [];
     const elsewhere = [];
@@ -2242,7 +2299,8 @@ window.MP_PUSHER_CONFIG = {
   function canAnnotate() {
     const page = viewingPage();
     return !!(sharing && sessionStatus === 'active' && hasTransport() &&
-      page && page.commentsEnabled && !page.tabClosed);
+      page && page.commentsEnabled && !page.tabClosed &&
+      !page.shareStopped);
   }
 
   function handleMessage(msg) {
@@ -2357,6 +2415,7 @@ window.MP_PUSHER_CONFIG = {
       button.classList.toggle('host-current', isHostCurrent);
       button.classList.toggle('comments-disabled', !page.commentsEnabled);
       button.classList.toggle('tab-closed', !!page.tabClosed);
+      button.classList.toggle('share-stopped', !!page.shareStopped);
       if (isHostCurrent) {
         const dot = document.createElement('span');
         dot.className = 'tab-host-dot';
@@ -2391,11 +2450,18 @@ window.MP_PUSHER_CONFIG = {
         badge.textContent = '閉じたタブ';
         button.appendChild(badge);
       }
+      if (page.shareStopped && !page.tabClosed) {
+        const badge = document.createElement('span');
+        badge.className = 'tab-badge';
+        badge.textContent = '共有停止';
+        button.appendChild(badge);
+      }
       const marks = [];
       if (isHostCurrent) marks.push('ホスト表示中');
       if (isViewing) marks.push('表示中');
       if (!page.commentsEnabled) marks.push('コメント不可');
       if (page.tabClosed) marks.push('閉じたタブ');
+      if (page.shareStopped && !page.tabClosed) marks.push('共有停止');
       button.title = page.title + '\n' + page.url +
         (marks.length ? '\n' + marks.join('・') : '');
       button.setAttribute('aria-label',
@@ -2415,8 +2481,14 @@ window.MP_PUSHER_CONFIG = {
   function updateStatus() {
     const page = viewingPage();
     const annotate = canAnnotate();
-    commentsBanner.hidden = !(page && (!page.commentsEnabled || page.tabClosed));
-    if (page && page.tabClosed) {
+    commentsBanner.hidden = !(page &&
+      (!page.commentsEnabled || page.tabClosed || page.shareStopped));
+    if (page && page.shareStopped && !page.tabClosed &&
+        sessionStatus === 'active') {
+      commentsBanner.textContent =
+        'このタブの共有は停止しました。注釈は残っていますが、' +
+        '新しい注釈はできません。JSON保存とPNG保存はできます。';
+    } else if (page && page.tabClosed) {
       commentsBanner.textContent =
         'このタブは閉じられました。注釈は残っていますが、新しい注釈はできません。' +
         'JSON保存とPNG保存はできます。';
@@ -3165,6 +3237,7 @@ window.MP_PUSHER_CONFIG = {
       title: page.title,
       commentsEnabled: page.commentsEnabled,
       tabClosed: !!page.tabClosed,
+      shareStopped: !!page.shareStopped,
       objects: Array.from(objects.values())
         .filter((obj) => obj.pageId === page.pageId)
         .map(serialize),
