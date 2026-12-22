@@ -364,6 +364,100 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 #connect-panel summary { padding:2px 0; }
 #connect-panel:not([open]) { padding-top:6px; padding-bottom:6px; }
 
+#follow-status {
+  flex:0 1 340px; margin-bottom:8px; font-size:12px; line-height:1.5;
+  color:var(--md-on-surface-variant);
+}
+#follow-status[hidden] { display:none; }
+#follow-button:disabled { opacity:.45; cursor:default; }
+#follow-button.waiting { border-style:dashed; }
+
+/* Material Symbols are embedded SVG paths (no icon font, works in
+   the single-file participant page offline). Every button keeps its
+   text label beside the icon. */
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.material-symbol {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.selection-guide {
+  flex: 1 1 260px;
+}
+#selection-status {
+  color: var(--md-sys-color-on-surface-variant, #49454f);
+  font-size: 12px;
+  line-height: 1.45;
+}
+#icon-license {
+  color: var(--md-sys-color-on-surface-variant, #49454f);
+  font-size: 11px;
+  margin: 0 12px 12px;
+}
+#overlay { touch-action: none; }
+.roster-color-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-right: 4px;
+  vertical-align: -1px;
+  border: 1px solid rgba(0,0,0,0.25);
+}
+.page-tab .material-symbol {
+  width: 16px;
+  height: 16px;
+}
+
+/* Join code boxes and the join button share one row; on a narrow
+   screen the button wraps below instead of leaving the screen. */
+#join-code-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 8px 0;
+}
+#join-code-inputs {
+  margin: 0;
+  flex-wrap: wrap;
+}
+#join-pusher-button {
+  min-height: 48px;
+  padding: 0 22px;
+  flex: none;
+}
+#join-help-panel summary,
+#pusher-diagnostic-panel summary {
+  cursor: pointer;
+  color: var(--md-on-surface-variant, #cac4d0);
+  font-size: 13px;
+}
+.connect-body {
+  line-height: 1.55;
+}
+.connect-body p {
+  margin: 6px 0;
+}
+#pusher-join-status:empty {
+  min-height: 0;
+  margin: 0;
+}
+@media (max-width: 480px) {
+  .join-digit-input {
+    width: 36px;
+    height: 44px;
+  }
+  #join-pusher-button {
+    min-height: 44px;
+  }
+}
+
 </style>
 </head>
 <body>
@@ -378,7 +472,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
         placeholder="名前を入力してください">
     </div>
     <p id="name-gate-error" role="alert" hidden></p>
-    <button id="name-gate-button" type="submit">この名前で入る</button>
+    <button id="name-gate-button" type="submit" data-icon="login" title="この名前で会議に入ります">この名前で入る</button>
   </form>
 </div>
 <header id="toolbar">
@@ -387,56 +481,68 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
     <input id="name-input" type="text" maxlength="24" aria-label="あなたの名前">
   </div>
   <div class="group tools" role="toolbar" aria-label="注釈ツール">
-    <button data-tool="laser" class="tool active" title="レーザーポインタ">レーザー</button>
-    <button data-tool="rect" class="tool" title="四角">四角</button>
-    <button data-tool="ellipse" class="tool" title="丸">丸</button>
-    <button data-tool="marker" class="tool" title="マーカー">マーカー</button>
-    <button data-tool="star" class="tool" title="星印">星</button>
-    <button data-tool="triangle" class="tool" title="三角印">三角</button>
-    <button data-tool="sticky" class="tool" title="付箋（テキスト）">付箋</button>
-    <button data-tool="select" class="tool" title="選択して移動・大きさ変更">選択</button>
+    <button data-tool="laser" class="tool active" data-icon="laser" title="レーザーポインタ（ドラッグで軌跡を描きます）">レーザー</button>
+    <button data-tool="rect" class="tool" data-icon="rect" title="四角（ドラッグで描きます）">四角</button>
+    <button data-tool="ellipse" class="tool" data-icon="ellipse" title="丸（ドラッグで描きます）">丸</button>
+    <button data-tool="marker" class="tool" data-icon="marker" title="マーカー（ドラッグで帯を描きます）">マーカー</button>
+    <button data-tool="star" class="tool" data-icon="star" title="星印（クリックまたはドラッグで置きます）">星</button>
+    <button data-tool="triangle" class="tool" data-icon="triangle" title="三角印（クリックまたはドラッグで置きます）">三角</button>
+    <button data-tool="sticky" class="tool" data-icon="sticky" title="付箋（クリックで置いて、そのまま入力できます）">付箋</button>
+    <button data-tool="select" class="tool" data-icon="select" title="選択ツール（自分の注釈を選んで移動・大きさ変更・削除）">選択</button>
   </div>
   <div class="group">
     <label class="color-label">色
       <input id="color-input" type="color" value="#e53935">
     </label>
-    <button id="delete-button" class="danger-outlined" disabled>削除</button>
+    <button id="delete-button" class="danger-outlined" data-icon="delete"
+      title="削除するには、選択ツールで自分の注釈を選んでください" disabled>削除</button>
+  </div>
+  <div class="group selection-guide">
+    <span id="selection-status" role="status" aria-live="polite">
+      削除するには、選択ツールで自分の注釈を選んでください。</span>
   </div>
   <div class="group zoom-controls" role="group" aria-label="画面の表示倍率">
-    <button id="zoom-out-button" title="縮小（100%まで）" aria-label="縮小">−</button>
-    <button id="zoom-reset-button" title="100%に戻す">100%</button>
-    <button id="zoom-in-button" title="拡大（300%まで）" aria-label="拡大">＋</button>
+    <button id="zoom-out-button" data-icon="zoomOut" title="縮小（100%まで）" aria-label="縮小">−</button>
+    <button id="zoom-reset-button" data-icon="zoomReset" title="100%に戻す">100%</button>
+    <button id="zoom-in-button" data-icon="zoomIn" title="拡大（300%まで）" aria-label="拡大">＋</button>
   </div>
   <div class="group">
-    <button id="viewer-toggle-button" class="active" title="この画面を見ている人の名前チップを表示／非表示">見ている人</button>
-    <button id="agent-request-button" class="tonal" title="エージェントとのチャットに貼る依頼文の雛形をコピー">エージェントに依頼</button>
-    <button id="export-json-button" class="outlined" title="注釈一覧をJSONで保存">JSON保存</button>
-    <button id="export-png-button" class="outlined" title="画面と注釈を合成したPNGを保存">PNG保存</button>
+    <button id="viewer-toggle-button" class="active" data-icon="group" title="この画面を見ている人の名前チップを表示／非表示">見ている人</button>
+    <button id="agent-request-button" class="tonal" data-icon="agent" title="エージェントとのチャットに貼る依頼文の雛形をコピー">エージェントに依頼</button>
+    <button id="export-json-button" class="outlined" data-icon="json" title="注釈一覧をJSONで保存">JSON保存</button>
+    <button id="export-png-button" class="outlined" data-icon="image" title="画面と注釈を合成したPNGを保存">PNG保存</button>
   </div>
   <div class="group status">
     <span id="status-text">接続中…</span>
+    <button id="disconnect-button" class="danger-outlined destructive"
+      data-icon="logout"
+      title="会議から退出します（注釈は残り、JSON保存とPNG保存はできます）"
+      disabled>退出する</button>
   </div>
 </header>
 <details id="connect-panel" open>
   <summary>ネットワーク接続（別PCから参加）: <span id="connect-status">未接続</span></summary>
   <div class="connect-body">
     <h3>Meeting Pointer 会議参加者ページ</h3>
-    <p>これは会議の参加者ページです。ホストから受け取った6桁の参加コードを、下の欄に入力してください。</p>
-    <h3>Pusher方式（本命）: 6桁の参加コード</h3>
-    <p>ホストから伝えられた6桁の参加コードを入力してください。
-    6桁揃うと自動で参加申し込みが始まります。空白やハイフンが
-    混ざったコード（例: 123 456、123-456）を貼り付けても大丈夫です。
-    コードを知っていること自体が参加の資格で、ホストの承認なしに
-    自動で接続されます。途中参加でも、
-    現在の共有ページ・注釈・参加者名簿が同期されます。
-    コードを入力するまでは、Pusherへ一切接続しません。
-    Pusherを通るのは開始時の接続情報だけで、画面と注釈は直接やり取りします。</p>
+    <p>ホストから受け取った6桁の参加コードを入力してください。
+    6桁揃うと自動で参加申し込みが始まります。</p>
+    <details id="join-help-panel">
+      <summary>参加コードについて</summary>
+      <p>空白やハイフンが混ざったコード（例: 123 456、123-456）を
+      貼り付けても大丈夫です。
+      コードを知っていること自体が参加の資格で、ホストの承認なしに
+      自動で接続されます。途中参加でも、
+      現在の共有ページ・注釈・参加者名簿が同期されます。
+      コードを入力するまでは、Pusherへ一切接続しません。
+      Pusherを通るのは開始時の接続情報だけで、画面と注釈は直接やり取りします。</p>
+    </details>
     <p id="pusher-config-warning" class="pusher-config-warning" hidden role="alert">
       Pusher設定が未完了です。ホスト側で専用Pusherアプリのsecretを
       入れて参加者ページを更新するまで、参加申し込みは開始できません。
       ホストに伝えてください。
     </p>
     <label>参加コード（6桁・半角数字）</label>
+    <div id="join-code-row">
     <div id="join-code-inputs">
       <input type="text" pattern="[0-9]*" inputmode="numeric" maxlength="1" class="join-digit-input" aria-label="参加コード 1桁目" autocomplete="one-time-code" autocapitalize="off" spellcheck="false">
       <input type="text" pattern="[0-9]*" inputmode="numeric" maxlength="1" class="join-digit-input" aria-label="参加コード 2桁目" autocomplete="off" autocapitalize="off" spellcheck="false">
@@ -445,33 +551,44 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
       <input type="text" pattern="[0-9]*" inputmode="numeric" maxlength="1" class="join-digit-input" aria-label="参加コード 5桁目" autocomplete="off" autocapitalize="off" spellcheck="false">
       <input type="text" pattern="[0-9]*" inputmode="numeric" maxlength="1" class="join-digit-input" aria-label="参加コード 6桁目" autocomplete="off" autocapitalize="off" spellcheck="false">
     </div>
+    <button id="join-pusher-button" class="filled" data-icon="join" title="入力した参加コードで会議に参加します">参加する</button>
+    </div>
     <p id="join-code-hint" class="join-code-hint" role="alert" hidden></p>
-    <button id="join-pusher-button" class="filled">参加する</button>
     <p id="pusher-join-status"></p>
-    <p id="pusher-diagnostic" class="pusher-diagnostic" hidden></p>
+    <details id="pusher-diagnostic-panel">
+      <summary>診断表示（問題が起きたとき）</summary>
+      <p id="pusher-diagnostic" class="pusher-diagnostic" hidden>
+        まだ診断情報はありません。</p>
+    </details>
     <details id="manual-connect-panel">
       <summary>接続コード手渡し方式（予備）</summary>
       <p>「招待コードを作る」を押し、出てきた招待コードをホストへ送ってください。
       ホストから返信コードが返ってきたら、下の欄に貼って
       「返信コードを受け付けて接続する」を押してください。</p>
-      <button id="make-answer-button" class="tonal">招待コードを作る</button>
+      <button id="make-answer-button" class="tonal" data-icon="link" title="ホストへ送る招待コードを作ります">招待コードを作る</button>
       <label>招待コード（ホストへ送る）
         <textarea id="answer-code" rows="3" readonly></textarea>
       </label>
-      <button id="copy-answer-button" class="outlined" disabled>招待コードをコピー</button>
+      <button id="copy-answer-button" class="outlined" data-icon="copy" title="招待コードをコピーします" disabled>招待コードをコピー</button>
       <label>返信コード（ホストから受け取る）
         <textarea id="invite-code" rows="3" placeholder="MP1. で始まるコードを貼ってください"></textarea>
       </label>
-      <button id="accept-answer-button" class="filled">返信コードを受け付けて接続する</button>
+      <button id="accept-answer-button" class="filled" data-icon="link" title="ホストから受け取った返信コードで接続します">返信コードを受け付けて接続する</button>
     </details>
-    <button id="disconnect-button" class="danger-outlined destructive" disabled>切断する</button>
+    <p>会議から抜けるときは、画面上部の「退出する」を押してください。
+    退出しても注釈は残り、JSON保存とPNG保存はできます。</p>
+    <button id="rejoin-local-button" class="tonal" data-icon="join"
+      title="同じChromeで会議に再参加します" hidden>同じChromeで再参加する</button>
   </div>
 </details>
 <div id="roster-bar" hidden>参加者: <span id="roster-list"></span></div>
 <div id="presence-notice" hidden role="status" aria-live="polite"></div>
 <div id="page-bar" hidden>
   <div id="page-list" role="tablist" aria-label="共有中のタブ"></div>
-  <button id="follow-button" class="active" title="ホストが表示しているタブに追従します">ホストに追従</button>
+  <span id="follow-status" role="status" aria-live="polite"></span>
+  <button id="follow-button" class="active" data-icon="follow"
+    aria-describedby="follow-status"
+    title="ホストが表示しているタブに追従します">ホストに追従</button>
 </div>
 <div id="session-banner" hidden role="status" aria-live="polite">
   <strong id="session-banner-title"></strong>
@@ -496,7 +613,220 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
     <span id="viewer-chips"></span>
   </div>
 </main>
-<p id="hint">使い方: ツールを選んで画面の上をドラッグ／クリック。付箋は配置後にそのまま入力でき、自分の付箋はダブルクリックで編集できます。選択ツールで自分の注釈を移動でき、右下の四角で大きさを変えられます。Deleteキーで削除。画面は100%がホストの表示範囲の実寸で、300%まで拡大できます（Ctrl＋ホイール／ピンチ、倍率表示で100%に戻ります）。拡大中はスクロール、Alt＋ドラッグ、または中ボタンドラッグで移動できます。</p>
+<p id="hint">使い方: ツールを選んで画面の上をドラッグ／クリックしてください。
+付箋は配置後にそのまま入力でき、自分の付箋はダブルクリックで編集できます。
+<strong>移動・大きさ変更・削除:</strong>
+選択ツールで自分の注釈をクリックすると、破線の枠と四隅の四角が出ます。
+枠の中をドラッグすると移動し、四隅の四角をドラッグすると大きさが変わります。
+削除は、選択した状態で「削除」ボタンかDeleteキーを押してください。
+付箋は配置直後に選択状態になるので、そのまま削除もできます。
+他人の注釈は、クリックすると誰のものか表示されますが、
+移動・大きさ変更・削除はできません。
+画面は100%がホストの表示範囲の実寸で、300%まで拡大できます
+（Ctrl＋ホイール／ピンチ、倍率表示で100%に戻ります）。
+拡大中はスクロール、Alt＋ドラッグ、または中ボタンドラッグで移動できます。</p>
+<p id="icon-license">ボタンアイコン: Material Symbols（Google、Apache License 2.0）</p>
+<script>
+// Material Symbols (outlined, weight 400) SVG paths, embedded so the
+// participant page works as one offline HTML file with no icon font.
+// Material Symbols are by Google and licensed under Apache License 2.0:
+// https://github.com/google/material-design-icons
+(function (global) {
+  'use strict';
+  const PATHS = {
+  "login": "M481-120v-60h299v-600H481v-60h299q24 0 42 18t18 42v600q0 24-18 42t-42 18H481Zm-55-185-43-43 102-102H120v-60h363L381-612l43-43 176 176-174 174Z",
+  "laser": "M282-112q-32-32-32-78t32-78q32-32 78-32t78 32q32 32 32 78t-32 78q-32 32-78 32t-78-32Zm247-100q-6-46-33.5-81.5T427-346l132-134H226q-29 0-47.5-23T160-556q0-18 9-33t24-24l498-300q14-9 30.5-4.5T746-899q8 14 4.5 30.5T733-844L314-590h420q27 0 46.5 19.5T800-524q0 17-4 32.5T781-465L529-212Z",
+  "rect": "M180-120q-24 0-42-18t-18-42v-600q0-24 18-42t42-18h600q24 0 42 18t18 42v600q0 24-18 42t-42 18H180Zm0-60h600v-600H180v600Zm0 0v-600 600Z",
+  "ellipse": "M480-80q-82 0-155-31.5t-127.5-86Q143-252 111.5-325T80-480q0-83 31.5-156t86-127Q252-817 325-848.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 82-31.5 155T763-197.5q-54 54.5-127 86T480-80Zm0-60q142 0 241-99.5T820-480q0-142-99-241t-241-99q-141 0-240.5 99T140-480q0 141 99.5 240.5T480-140Zm0-340Z",
+  "marker": "M554-407 439-522 217-300l115 115 222-222Zm-72-158 115 115 213-213-115-115-213 213Zm-64-21 200 200-234 234q-19 19-52.5 19T279-152l-11-11-43 43H70l120-120-4-4q-22-22-21.5-55.5T187-355l231-231Zm0 0 237-237q17-17 43-17t43 17l112 112q17 17 16.5 45.5T852-620L618-386 418-586Z",
+  "star": "m323-245 157-94 157 95-42-178 138-120-182-16-71-168-71 167-182 16 138 120-42 178Zm-90 125 65-281L80-590l288-25 112-265 112 265 288 25-218 189 65 281-247-149-247 149Zm247-355Z",
+  "triangle": "m80-160 401-640 399 640H80Zm107-60h586L481-685 187-220Zm293-233Z",
+  "sticky": "M180-180h400v-200h200v-400H180v600Zm0 60q-24.75 0-42.37-17.63Q120-155.25 120-180v-600q0-24.75 17.63-42.38Q155.25-840 180-840h600q24.75 0 42.38 17.62Q840-804.75 840-780v420L600-120H180Zm120-300v-60h170v60H300Zm0-160v-60h360v60H300ZM180-180v-600 600Z",
+  "select": "M468-240q-96-5-162-74t-66-166q0-100 70-170t170-70q97 0 166 66t74 163l-63-20q-11-64-60-106.5T480-660q-75 0-127.5 52.5T300-480q0 67 42.5 116.5T449-303l19 63Zm48 158q-9 1-18 1.5t-18 .5q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 9-.5 18t-1.5 18l-58-18v-18q0-142-99-241t-241-99q-142 0-241 99t-99 241q0 142 99 241t241 99h18l18 58Zm305 22L650-231 600-80 480-480l400 120-151 50 171 171-79 79Z",
+  "delete": "M261-120q-24.75 0-42.37-17.63Q201-155.25 201-180v-570h-41v-60h188v-30h264v30h188v60h-41v570q0 24-18 42t-42 18H261Zm438-630H261v570h438v-570ZM367-266h60v-399h-60v399Zm166 0h60v-399h-60v399ZM261-750v570-570Z",
+  "zoomOut": "M796-121 533-384q-30 26-70 40.5T378-329q-108 0-183-75t-75-181q0-106 75-181t182-75q106 0 180.5 75T632-585q0 43-14 83t-42 75l264 262-44 44ZM377-389q81 0 138-57.5T572-585q0-81-57-138.5T377-781q-82 0-139.5 57.5T180-585q0 81 57.5 138.5T377-389ZM275-556v-60h201v60H275Z",
+  "zoomIn": "M796-121 533-384q-30 26-69.96 40.5Q423.08-329 378-329q-108.16 0-183.08-75Q120-479 120-585t75-181q75-75 181.5-75t181 75Q632-691 632-584.85 632-542 618-502q-14 40-42 75l264 262-44 44ZM377-389q81.25 0 138.13-57.5Q572-504 572-585t-56.87-138.5Q458.25-781 377-781q-82.08 0-139.54 57.5Q180-666 180-585t57.46 138.5Q294.92-389 377-389Zm-31-85v-82h-82v-60h82v-81h60v81h81v60h-81v82h-60Z",
+  "zoomReset": "M180-120q-24 0-42-18t-18-42v-172h60v172h172v60H180Zm428 0v-60h172v-172h60v172q0 24-18 42t-42 18H608ZM120-608v-172q0-24 18-42t42-18h172v60H180v172h-60Zm660 0v-172H608v-60h172q24 0 42 18t18 42v172h-60ZM347.5-347.5Q293-402 293-480t54.5-132.5Q402-667 480-667t132.5 54.5Q667-558 667-480t-54.5 132.5Q558-293 480-293t-132.5-54.5Zm223-42Q607-426 607-480t-36.5-90.5Q534-607 480-607t-90.5 36.5Q353-534 353-480t36.5 90.5Q426-353 480-353t90.5-36.5ZM480-480Z",
+  "group": "M38-160v-94q0-35 18-63.5t50-42.5q73-32 131.5-46T358-420q62 0 120 14t131 46q32 14 50.5 42.5T678-254v94H38Zm700 0v-94q0-63-32-103.5T622-423q69 8 130 23.5t99 35.5q33 19 52 47t19 63v94H738ZM250-523q-42-42-42-108t42-108q42-42 108-42t108 42q42 42 42 108t-42 108q-42 42-108 42t-108-42Zm426 0q-42 42-108 42-11 0-24.5-1.5T519-488q24-25 36.5-61.5T568-631q0-45-12.5-79.5T519-774q11-3 24.5-5t24.5-2q66 0 108 42t42 108q0 66-42 108ZM98-220h520v-34q0-16-9.5-31T585-306q-72-32-121-43t-106-11q-57 0-106.5 11T130-306q-14 6-23 21t-9 31v34Zm324.5-346.5Q448-592 448-631t-25.5-64.5Q397-721 358-721t-64.5 25.5Q268-670 268-631t25.5 64.5Q319-541 358-541t64.5-25.5ZM358-220Zm0-411Z",
+  "groups": "M0-240v-53q0-38.57 41.5-62.78Q83-380 150.38-380q12.16 0 23.39.5t22.23 2.15q-8 17.35-12 35.17-4 17.81-4 37.18v65H0Zm240 0v-65q0-32 17.5-58.5T307-410q32-20 76.5-30t96.5-10q53 0 97.5 10t76.5 30q32 20 49 46.5t17 58.5v65H240Zm540 0v-65q0-19.86-3.5-37.43T765-377.27q11-1.73 22.17-2.23 11.17-.5 22.83-.5 67.5 0 108.75 23.77T960-293v53H780Zm-480-60h360v-6q0-37-50.5-60.5T480-390q-79 0-129.5 23.5T300-305v5ZM149.57-410q-28.57 0-49.07-20.56Q80-451.13 80-480q0-29 20.56-49.5Q121.13-550 150-550q29 0 49.5 20.5t20.5 49.93q0 28.57-20.5 49.07T149.57-410Zm660 0q-28.57 0-49.07-20.56Q740-451.13 740-480q0-29 20.56-49.5Q781.13-550 810-550q29 0 49.5 20.5t20.5 49.93q0 28.57-20.5 49.07T809.57-410ZM480-480q-50 0-85-35t-35-85q0-51 35-85.5t85-34.5q51 0 85.5 34.5T600-600q0 50-34.5 85T480-480Zm.35-60Q506-540 523-557.35t17-43Q540-626 522.85-643t-42.5-17q-25.35 0-42.85 17.15t-17.5 42.5q0 25.35 17.35 42.85t43 17.5ZM480-300Zm0-300Z",
+  "agent": "M147-376q-45 0-76-31.21T40-483q0-44.58 31.21-75.79Q102.42-590 147-590v-123q0-24 18-42t42-18h166q0-45 31-76t76-31q45 0 76 31.21T587-773h166q24 0 42 18t18 42v123q45 0 76 31.21T920-483q0 44.58-31.21 75.79Q857.58-376 813-376v196q0 24-18 42t-42 18H207q-24 0-42-18t-18-42v-196Zm224.5-111.74q11.5-11.73 11.5-28.5 0-16.76-11.74-28.26-11.73-11.5-28.5-11.5-16.76 0-28.26 11.74-11.5 11.73-11.5 28.5 0 16.76 11.74 28.26 11.73 11.5 28.5 11.5 16.76 0 28.26-11.74Zm274 0q11.5-11.73 11.5-28.5 0-16.76-11.74-28.26-11.73-11.5-28.5-11.5-16.76 0-28.26 11.74-11.5 11.73-11.5 28.5 0 16.76 11.74 28.26 11.73 11.5 28.5 11.5 16.76 0 28.26-11.74ZM312-285h336v-60H312v60ZM207-180h546v-533H207v533Zm273-267Z",
+  "json": "M570-160v-60h120q21 0 35.5-14.38Q740-248.75 740-270v-100q0-37 22.5-66t57.5-40v-8q-35-10-57.5-39.5T740-590v-100q0-21.25-14.37-35.63Q711.25-740 690-740H570v-60h120q46 0 78 32.08 32 32.09 32 77.92v100q0 21.25 14.38 35.62Q828.75-540 850-540h30v120h-30q-21.25 0-35.62 14.37Q800-391.25 800-370v100q0 45.83-32.08 77.92Q735.83-160 690-160H570Zm-300 0q-46 0-78-32.08-32-32.09-32-77.92v-100q0-21.25-14.37-35.63Q131.25-420 110-420H80v-120h30q21.25 0 35.63-14.38Q160-568.75 160-590v-100q0-45.83 32.08-77.92Q224.17-800 270-800h120v60H270q-21 0-35.5 14.37Q220-711.25 220-690v100q0 37-22.5 66.5T140-484v8q35 11 57.5 40t22.5 66v100q0 21.25 14.38 35.62Q248.75-220 270-220h120v60H270Z",
+  "image": "M180-120q-24 0-42-18t-18-42v-600q0-24 18-42t42-18h600q24 0 42 18t18 42v600q0 24-18 42t-42 18H180Zm0-60h600v-600H180v600Zm56-97h489L578-473 446-302l-93-127-117 152Zm-56 97v-600 600Z",
+  "download": "M480-313 287-506l43-43 120 120v-371h60v371l120-120 43 43-193 193ZM220-160q-24 0-42-18t-18-42v-143h60v143h520v-143h60v143q0 24-18 42t-42 18H220Z",
+  "copy": "M300-200q-24 0-42-18t-18-42v-560q0-24 18-42t42-18h440q24 0 42 18t18 42v560q0 24-18 42t-42 18H300Zm0-60h440v-560H300v560ZM180-80q-24 0-42-18t-18-42v-620h60v620h500v60H180Zm120-180v-560 560Z",
+  "link": "M450-280H280q-83 0-141.5-58.5T80-480q0-83 58.5-141.5T280-680h170v60H280q-58.33 0-99.17 40.76-40.83 40.77-40.83 99Q140-422 180.83-381q40.84 41 99.17 41h170v60ZM325-450v-60h310v60H325Zm185 170v-60h170q58.33 0 99.17-40.76 40.83-40.77 40.83-99Q820-538 779.17-579q-40.84-41-99.17-41H510v-60h170q83 0 141.5 58.5T880-480q0 83-58.5 141.5T680-280H510Z",
+  "join": "M474-486q26-32 38.5-66t12.5-79q0-45-12.5-79T474-776q76-17 133.5 23T665-631q0 82-57.5 122T474-486Zm216 326v-94q0-51-26-95t-90-74q173 22 236.5 64T874-254v94H690Zm110-289v-100H700v-60h100v-100h60v100h100v60H860v100h-60Zm-593-74q-42-42-42-108t42-108q42-42 108-42t108 42q42 42 42 108t-42 108q-42 42-108 42t-108-42ZM0-160v-94q0-35 18.5-63.5T68-360q72-32 128.5-46T315-420q62 0 118 14t128 46q31 14 50 42.5t19 63.5v94H0Zm315-381q39 0 64.5-25.5T405-631q0-39-25.5-64.5T315-721q-39 0-64.5 25.5T225-631q0 39 25.5 64.5T315-541ZM60-220h510v-34q0-16-8-30t-25-22q-69-32-117-43t-105-11q-57 0-104.5 11T92-306q-15 7-23.5 21.5T60-254v34Zm255-411Zm0 411Z",
+  "disconnect": "m750-291-49-49q51-10 85-48t34-89q0-58-41-99t-99-41H525v-60h155q83 0 141.5 58.5T880-477q0 62-36 112t-94 74ZM594-447l-60-60h101v60h-41ZM814-56 63-807l43-43L857-99l-43 43ZM450-280H280q-83 0-141.5-58.5T80-480q0-72 44.5-127T238-676l56 56h-14q-58 0-99 41t-41 99q0 58 41 99t99 41h170v60ZM325-450v-60h79l60 60H325Z",
+  "follow": "M450-42v-75q-137-14-228-105T117-450H42v-60h75q14-137 105-228t228-105v-75h60v75q137 14 228 105t105 228h75v60h-75q-14 137-105 228T510-117v75h-60Zm244.5-223.5Q784-355 784-480t-89.5-214.5Q605-784 480-784t-214.5 89.5Q176-605 176-480t89.5 214.5Q355-176 480-176t214.5-89.5Zm-321-108Q330-417 330-480t43.5-106.5Q417-630 480-630t106.5 43.5Q630-543 630-480t-43.5 106.5Q543-330 480-330t-106.5-43.5ZM544-416q26-26 26-64t-26-64q-26-26-64-26t-64 26q-26 26-26 64t26 64q26 26 64 26t64-26Zm-64-64Z",
+  "stop": "M330-330h300v-300H330v300ZM480.27-80q-82.74 0-155.5-31.5Q252-143 197.5-197.5t-86-127.34Q80-397.68 80-480.5t31.5-155.66Q143-709 197.5-763t127.34-85.5Q397.68-880 480.5-880t155.66 31.5Q709-817 763-763t85.5 127Q880-563 880-480.27q0 82.74-31.5 155.5Q817-252 763-197.68q-54 54.31-127 86Q563-80 480.27-80Zm.23-60Q622-140 721-239.5t99-241Q820-622 721.19-721T480-820q-141 0-240.5 98.81T140-480q0 141 99.5 240.5t241 99.5Zm-.5-340Z",
+  "refresh": "M480-160q-133 0-226.5-93.5T160-480q0-133 93.5-226.5T480-800q85 0 149 34.5T740-671v-129h60v254H546v-60h168q-38-60-97-97t-137-37q-109 0-184.5 75.5T220-480q0 109 75.5 184.5T480-220q83 0 152-47.5T728-393h62q-29 105-115 169t-195 64Z",
+  "close": "m249-207-42-42 231-231-231-231 42-42 231 231 231-231 42 42-231 231 231 231-42 42-231-231-231 231Z",
+  "open": "M180-120q-24 0-42-18t-18-42v-600q0-24 18-42t42-18h279v60H180v600h600v-279h60v279q0 24-18 42t-42 18H180Zm202-219-42-43 398-398H519v-60h321v321h-60v-218L382-339Z",
+  "visibility": "M600.5-379.5Q650-429 650-500t-49.5-120.5Q551-670 480-670t-120.5 49.5Q310-571 310-500t49.5 120.5Q409-330 480-330t120.5-49.5Zm-200-41Q368-453 368-500t32.5-79.5Q433-612 480-612t79.5 32.5Q592-547 592-500t-32.5 79.5Q527-388 480-388t-79.5-32.5ZM216-283Q98-366 40-500q58-134 176-217t264-83q146 0 264 83t176 217q-58 134-176 217t-264 83q-146 0-264-83Zm264-217Zm222.5 174.5Q804-391 857-500q-53-109-154.5-174.5T480-740q-121 0-222.5 65.5T102-500q54 109 155.5 174.5T480-260q121 0 222.5-65.5Z",
+  "visibilityOff": "m629-419-44-44q26-71-27-118t-115-24l-44-44q17-11 38-16t43-5q71 0 120.5 49.5T650-500q0 22-5.5 43.5T629-419Zm129 129-40-40q49-36 85.5-80.5T857-500q-50-111-150-175.5T490-740q-42 0-86 8t-69 19l-46-47q35-16 89.5-28T485-800q143 0 261.5 81.5T920-500q-26 64-67 117t-95 93Zm58 226L648-229q-35 14-79 21.5t-89 7.5q-146 0-265-81.5T40-500q20-52 55.5-101.5T182-696L56-822l42-43 757 757-39 44ZM223-654q-37 27-71.5 71T102-500q51 111 153.5 175.5T488-260q33 0 65-4t48-12l-64-64q-11 5-27 7.5t-30 2.5q-70 0-120-49t-50-121q0-15 2.5-30t7.5-27l-97-97Zm305 142Zm-116 58Z",
+  "deleteSweep": "M600-230v-60h145v60H600Zm0-368v-60h280v60H600Zm0 184v-60h235v60H600ZM125-675H80v-60h170v-45h135v45h170v60h-45v415q0 24-18 42t-42 18H185q-24 0-42-18t-18-42v-415Zm60 0v415h265v-415H185Zm0 0v415-415Z",
+  "check": "m421-298 283-283-46-45-237 237-120-120-45 45 165 166Zm59 218q-82 0-155-31.5t-127.5-86Q143-252 111.5-325T80-480q0-83 31.5-156t86-127Q252-817 325-848.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 82-31.5 155T763-197.5q-54 54.5-127 86T480-80Zm0-60q142 0 241-99.5T820-480q0-142-99-241t-241-99q-141 0-240.5 99T140-480q0 141 99.5 240.5T480-140Zm0-340Z",
+  "screenShare": "M333-387h60v-90q0-23.8 16.1-39.9Q425.2-533 449-533h81v70l100-100-100-100v70h-81q-48.33 0-82.17 33.83Q333-525.33 333-477v90ZM140-240q-24 0-42-18t-18-42v-480q0-24 18-42t42-18h680q24 0 42 18t18 42v480q0 24-18 42t-42 18H140Zm0-60h680v-480H140v480Zm0 0v-480 480ZM40-120v-60h880v60H40Z",
+  "comment": "M880-80 720-240H140q-24 0-42-18t-18-42v-520q0-24 18-42t42-18h680q24 0 42 18t18 42v740ZM140-300h606l74 80v-600H140v520Zm0 0v-520 520Z",
+  "commentOff": "M140-240q-23 0-41.5-18.5T80-300v-494l-54-54 43-43L876-84l-43 43-199-199H140Zm740 74L746-300h74v-520H226l-60-60h654q24 0 42 18.5t18 41.5v654ZM140-300h434L474-400H240v-60h174l-70-70H240v-60h44L140-734v434Zm506-100-60-60h134v60h-74ZM516-530l-60-60h264v60H516ZM386-660l-60-60h394v60H386Zm-29 143Zm129-43Z",
+  "accept": "M80-160v-94q0-34 17-62.5t51-43.5q72-32 132-46t120-14q29 0 61.5 3.5T528-404l-49 49q-20-2-39.5-3.5T400-360q-58 0-105.5 10.5T172-306q-17 8-24.5 23t-7.5 29v34h319l60 60H80Zm545 16L484-285l42-42 99 99 213-213 42 42-255 255ZM292-524q-42-42-42-108t42-108q42-42 108-42t108 42q42 42 42 108t-42 108q-42 42-108 42t-108-42Zm167 304Zm5.5-347.5Q490-593 490-632t-25.5-64.5Q439-722 400-722t-64.5 25.5Q310-671 310-632t25.5 64.5Q361-542 400-542t64.5-25.5ZM400-632Z",
+  "tab": "M140-220h680v-347H524v-173H140v520Zm0 60q-24 0-42-18t-18-42v-520q0-24 18-42t42-18h680q24 0 42 18t18 42v520q0 24-18 42t-42 18H140Zm0-60v-520 520Z",
+  "lock": "M220-80q-24.75 0-42.37-17.63Q160-115.25 160-140v-434q0-24.75 17.63-42.38Q195.25-634 220-634h70v-96q0-78.85 55.61-134.42Q401.21-920 480.11-920q78.89 0 134.39 55.58Q670-808.85 670-730v96h70q24.75 0 42.38 17.62Q800-598.75 800-574v434q0 24.75-17.62 42.37Q764.75-80 740-80H220Zm0-60h520v-434H220v434Zm314.5-162.03Q557-324.06 557-355q0-30-22.67-54.5t-54.5-24.5q-31.83 0-54.33 24.5t-22.5 55q0 30.5 22.67 52.5t54.5 22q31.83 0 54.33-22.03ZM350-634h260v-96q0-54.17-37.88-92.08-37.88-37.92-92-37.92T388-822.08q-38 37.91-38 92.08v96ZM220-140v-434 434Z",
+  "logout": "M180-120q-24 0-42-18t-18-42v-600q0-24 18-42t42-18h299v60H180v600h299v60H180Zm486-185-43-43 102-102H360v-60h363L621-612l43-43 176 176-174 174Z",
+  "palette": "M480-80q-82 0-155-31.5t-127.5-86Q143-252 111.5-325T80-480q0-85 32-158t87.5-127q55.5-54 130-84.5T489-880q79 0 150 26.5T763.5-780q53.5 47 85 111.5T880-527q0 108-63 170.5T650-294h-75q-18 0-31 14t-13 31q0 27 14.5 46t14.5 44q0 38-21 58.5T480-80Zm0-400Zm-198 11q15-15 15-35t-15-35q-15-15-35-15t-35 15q-15 15-15 35t15 35q15 15 35 15t35-15Zm126-170q15-15 15-35t-15-35q-15-15-35-15t-35 15q-15 15-15 35t15 35q15 15 35 15t35-15Zm214 0q15-15 15-35t-15-35q-15-15-35-15t-35 15q-15 15-15 35t15 35q15 15 35 15t35-15Zm131 170q15-15 15-35t-15-35q-15-15-35-15t-35 15q-15 15-15 35t15 35q15 15 35 15t35-15ZM480-140q11 0 15.5-4.5T500-159q0-14-14.5-26T471-238q0-46 30-81t76-35h73q76 0 123-44.5T820-527q0-132-100-212.5T489-820q-146 0-247.5 98.5T140-480q0 141 99.5 240.5T480-140Z"
+};
+
+  function svg(name) {
+    const path = PATHS[name];
+    if (!path) return '';
+    return '<svg class="material-symbol" viewBox="0 -960 960 960" ' +
+      'aria-hidden="true" focusable="false"><path d="' + path +
+      '" fill="currentColor"/></svg>';
+  }
+
+  // Buttons always keep a visible text label beside the icon.
+  function setButton(button, icon, label) {
+    if (!button) return;
+    button.dataset.icon = icon;
+    button.innerHTML = svg(icon) +
+      '<span class="button-label"></span>';
+    button.querySelector('.button-label').textContent = label;
+  }
+
+  function decorate(root) {
+    const scope = root || document;
+    scope.querySelectorAll('button[data-icon]').forEach((button) => {
+      if (button.querySelector('.material-symbol')) return;
+      const label = button.textContent.trim();
+      setButton(button, button.dataset.icon, label);
+    });
+  }
+
+  global.MPIcons = { svg, setButton, decorate };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
+<script>
+// Shared participant identity rules for the participant page and the
+// host background worker. The host is the authority for color
+// assignment: within one meeting, every participant (including a
+// future agent participant) gets a color nobody else is using.
+(function (global) {
+  'use strict';
+
+  // Sixteen readily distinguishable colors. The auto-assigned name is
+  // color + animal; if the host assigns a different color because the
+  // preferred one is taken, the default name follows the assigned
+  // color. A name the participant typed themselves is never changed.
+  const PALETTE = [
+    { color: '#e53935', name: 'あかいキツネ' },
+    { color: '#1e88e5', name: 'あおいフクロウ' },
+    { color: '#43a047', name: 'みどりのカエル' },
+    { color: '#fb8c00', name: 'だいだいのネコ' },
+    { color: '#8e24aa', name: 'むらさきのリス' },
+    { color: '#00acc1', name: 'みずいろのペンギン' },
+    { color: '#d81b60', name: 'ももいろのウサギ' },
+    { color: '#6d4c41', name: 'ちゃいろのクマ' },
+    { color: '#3949ab', name: 'こんいろのカラス' },
+    { color: '#c17900', name: 'きいろのヒヨコ' },
+    { color: '#00897b', name: 'あおみどりのカメ' },
+    { color: '#7cb342', name: 'きみどりのバッタ' },
+    { color: '#f4511e', name: 'しゅいろのキンギョ' },
+    { color: '#c2185b', name: 'あかむらさきのチョウ' },
+    { color: '#546e7a', name: 'はいいろのゾウ' },
+    { color: '#827717', name: 'オリーブいろのカメレオン' },
+  ];
+
+  function normalizeColor(color) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(color || '').trim());
+    return m ? '#' + m[1].toLowerCase() : null;
+  }
+
+  function paletteEntry(color) {
+    const normalized = normalizeColor(color);
+    return PALETTE.find((entry) => entry.color === normalized) || null;
+  }
+
+  function isAutoName(name) {
+    return PALETTE.some((entry) => entry.name === name);
+  }
+
+  function hslToHex(h, s, l) {
+    const hue = ((h % 360) + 360) % 360 / 360;
+    const sat = s / 100;
+    const light = l / 100;
+    const q = light < 0.5
+      ? light * (1 + sat)
+      : light + sat - light * sat;
+    const p = 2 * light - q;
+    const channel = (t) => {
+      let x = t;
+      if (x < 0) x += 1;
+      if (x > 1) x -= 1;
+      if (x < 1 / 6) return p + (q - p) * 6 * x;
+      if (x < 1 / 2) return q;
+      if (x < 2 / 3) return p + (q - p) * (2 / 3 - x) * 6;
+      return p;
+    };
+    const hex = [channel(hue + 1 / 3), channel(hue), channel(hue - 1 / 3)]
+      .map((v) => Math.round(v * 255).toString(16).padStart(2, '0'))
+      .join('');
+    return '#' + hex;
+  }
+
+  // Beyond the palette, generate further colors by walking the hue
+  // wheel by the golden angle and cycling lightness, so each new
+  // color stays as far as possible from the ones already handed out.
+  // The default name stops claiming a color word it may not match
+  // and becomes "<n>番の<animal>" instead.
+  function overflowEntry(index, usedColors) {
+    const lightness = [38, 50, 28, 44, 34];
+    for (let step = 0; step < 720; step++) {
+      const n = index + step;
+      const color = hslToHex(
+        n * 137.508, 68, lightness[n % lightness.length]);
+      if (!usedColors.has(color)) {
+        const animal = PALETTE[n % PALETTE.length].name.split('の').pop();
+        return { color, name: (index + 1) + '番の' + animal };
+      }
+    }
+    return { color: '#263238', name: (index + 1) + '番のクマ' };
+  }
+
+  // Pick the assignment for one owner. `usedColors` must contain the
+  // colors of everyone currently present, everyone who left
+  // annotations behind, and live reservations — but not this owner's
+  // own existing color. A free preferred color is kept, so the same
+  // browser normally returns in its familiar color.
+  function chooseAssignment(preferredColor, usedColors, assignedCount) {
+    const preferred = normalizeColor(preferredColor);
+    if (preferred && !usedColors.has(preferred)) {
+      const entry = paletteEntry(preferred);
+      return {
+        color: preferred,
+        defaultName: entry ? entry.name : null,
+      };
+    }
+    for (const entry of PALETTE) {
+      if (!usedColors.has(entry.color)) {
+        return { color: entry.color, defaultName: entry.name };
+      }
+    }
+    const entry = overflowEntry(
+      Math.max(PALETTE.length, assignedCount || 0), usedColors);
+    return { color: entry.color, defaultName: entry.name };
+  }
+
+  global.MPIdentity = {
+    PALETTE,
+    normalizeColor,
+    paletteEntry,
+    isAutoName,
+    chooseAssignment,
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
 <script>
 // Shared shape drawing for participant page and host overlay.
 // Coordinates are pixels in the target canvas.
@@ -628,19 +958,35 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
       ctx.stroke();
     }
 
-    if (options.selected) {
+    if (options.selected || options.selectedOther) {
+      // Own selection: dark dashed frame with four corner handles.
+      // The handles are a constant screen size (the canvas is drawn
+      // in CSS pixels), so they stay grabbable at any zoom. Someone
+      // else's annotation gets a grey frame and no handles: it can be
+      // inspected, never moved, resized, or deleted.
       ctx.save();
-      ctx.strokeStyle = '#111';
-      ctx.lineWidth = 1;
-      ctx.setLineDash([4, 3]);
-      ctx.strokeRect(rect.x - 3, rect.y - 3, rect.w + 6, rect.h + 6);
+      const own = !!options.selected;
+      ctx.strokeStyle = own ? '#111' : '#757575';
+      ctx.lineWidth = own ? 1.5 : 1;
+      ctx.setLineDash([5, 4]);
+      ctx.strokeRect(rect.x - 4, rect.y - 4, rect.w + 8, rect.h + 8);
       ctx.setLineDash([]);
-      ctx.fillStyle = '#fff';
-      ctx.strokeStyle = '#111';
-      const hx = rect.x + rect.w - 5;
-      const hy = rect.y + rect.h - 5;
-      ctx.fillRect(hx, hy, 10, 10);
-      ctx.strokeRect(hx, hy, 10, 10);
+      if (own) {
+        const size = 14;
+        const corners = [
+          [rect.x, rect.y],
+          [rect.x + rect.w, rect.y],
+          [rect.x, rect.y + rect.h],
+          [rect.x + rect.w, rect.y + rect.h],
+        ];
+        for (const [cx, cy] of corners) {
+          ctx.fillStyle = '#fff';
+          ctx.strokeStyle = '#111';
+          ctx.lineWidth = 1.5;
+          ctx.fillRect(cx - size / 2, cy - size / 2, size, size);
+          ctx.strokeRect(cx - size / 2, cy - size / 2, size, size);
+        }
+      }
       ctx.restore();
     }
 
@@ -1633,31 +1979,45 @@ window.MP_PUSHER_CONFIG = {
   const MAX_ZOOM = 3;
   const ZOOM_STEPS = [1, 1.25, 1.5, 2, 2.5, 3];
 
-  // Color + animal auto-assigned names. Color stays fixed per identity.
-  const PALETTE = [
-    { color: '#e53935', name: 'あかいキツネ' },
-    { color: '#1e88e5', name: 'あおいフクロウ' },
-    { color: '#43a047', name: 'みどりのカエル' },
-    { color: '#fb8c00', name: 'だいだいのネコ' },
-    { color: '#8e24aa', name: 'むらさきのリス' },
-    { color: '#00acc1', name: 'みずいろのペンギン' },
-    { color: '#d81b60', name: 'ももいろのウサギ' },
-    { color: '#6d4c41', name: 'ちゃいろのクマ' },
-  ];
+  // Color + animal auto-assigned names. The palette and assignment
+  // rules are shared with the host (participant-identity.js): the
+  // host assigns a color nobody else in the meeting is using, and
+  // the default name follows the assigned color. A name typed by
+  // the participant (nameCustom) is never rewritten by assignment.
+  const PALETTE = window.MPIdentity.PALETTE;
 
   function loadIdentity() {
     try {
       const saved = JSON.parse(localStorage.getItem(IDENTITY_KEY) || 'null');
-      if (saved && saved.ownerId && saved.name && saved.color) return saved;
+      if (saved && saved.ownerId && saved.name && saved.color) {
+        if (typeof saved.nameCustom !== 'boolean') {
+          // Identities saved before nameCustom existed: a palette
+          // animal name counts as auto-assigned, anything else as
+          // a name the participant chose.
+          saved.nameCustom = !window.MPIdentity.isAutoName(saved.name);
+        }
+        saved.kind = saved.kind === 'agent' ? 'agent' : 'human';
+        return saved;
+      }
     } catch (e) { /* fall through */ }
     const pick = PALETTE[Math.floor(Math.random() * PALETTE.length)];
     const identity = {
       ownerId: 'p-' + Math.random().toString(36).slice(2, 10),
       name: pick.name,
       color: pick.color,
+      nameCustom: false,
+      kind: 'human',
     };
-    localStorage.setItem(IDENTITY_KEY, JSON.stringify(identity));
+    try {
+      localStorage.setItem(IDENTITY_KEY, JSON.stringify(identity));
+    } catch (e) { /* identity still applies for this page */ }
     return identity;
+  }
+
+  function saveIdentity() {
+    try {
+      localStorage.setItem(IDENTITY_KEY, JSON.stringify(identity));
+    } catch (e) { /* identity still applies for this page */ }
   }
 
   const identity = loadIdentity();
@@ -1670,7 +2030,8 @@ window.MP_PUSHER_CONFIG = {
   let hostDisplayStatus = 'none'; // 'presenting' | 'none'
   let viewingPageId = null; // page shown here (follows host unless pinned)
   let followMode = true;
-  let selectedId = null;
+  let selectedId = null; // own annotation selected for edit/delete
+  let inspectedOtherId = null; // someone else's annotation, view-only
   let sharing = false;
   // idle: not started yet, active: sharing, ended: host stopped normally,
   // disconnected: transport lost and waiting, lost: grace period elapsed,
@@ -1702,11 +2063,13 @@ window.MP_PUSHER_CONFIG = {
   const pageBar = document.getElementById('page-bar');
   const pageList = document.getElementById('page-list');
   const followButton = document.getElementById('follow-button');
+  const followStatus = document.getElementById('follow-status');
   const agentRequestButton = document.getElementById('agent-request-button');
   const nameInput = document.getElementById('name-input');
   const colorSwatch = document.getElementById('color-swatch');
   const colorInput = document.getElementById('color-input');
   const deleteButton = document.getElementById('delete-button');
+  const selectionStatus = document.getElementById('selection-status');
   const stickyEditor = document.getElementById('sticky-editor');
   const viewerToggleButton =
     document.getElementById('viewer-toggle-button');
@@ -1749,14 +2112,50 @@ window.MP_PUSHER_CONFIG = {
   const nameGateButton = document.getElementById('name-gate-button');
   let nameEntryMode = null; // 'default' | 'blank' | null (unknown yet)
   let nameConfirmed = false;
+  // The host assigns this participant's unique color before the name
+  // gate opens (Pusher acknowledgement, or an identity-claim reply on
+  // the local/manual routes), so the swatch and default name shown
+  // at the gate are the ones that will actually be used.
+  let identityAssignmentKnown = false;
+  let assignedDefaultName = null;
   let nameGateDirty = false; // participant typed into the gate field
   let nameGatePromise = null;
   let nameGateResolve = null;
 
   nameInput.value = identity.name;
   colorSwatch.style.background = identity.color;
+  colorSwatch.title = 'あなたの色（ホストが会議の中で重ならないよう割り振ります）';
   colorInput.value = identity.color;
   nameGateSwatch.style.background = identity.color;
+  nameGateSwatch.title = colorSwatch.title;
+  if (window.MPIcons) window.MPIcons.decorate(document);
+
+  function applyIdentityAssignment(assignment) {
+    if (!assignment || assignment.ownerId !== identity.ownerId) return;
+    const color = window.MPIdentity.normalizeColor(assignment.color);
+    if (!color) return;
+    const previousColor = identity.color;
+    identity.color = color;
+    assignedDefaultName = assignment.defaultName || assignedDefaultName;
+    identityAssignmentKnown = true;
+    if (!identity.nameCustom && !nameGateDirty && !nameConfirmed &&
+        assignedDefaultName) {
+      identity.name = assignedDefaultName;
+      nameInput.value = identity.name;
+      if (nameEntryMode === 'default') {
+        nameGateInput.value = identity.name;
+      }
+    }
+    if (currentColor === previousColor || !selectedId) {
+      currentColor = color;
+      colorInput.value = color;
+    }
+    colorSwatch.style.background = color;
+    nameGateSwatch.style.background = color;
+    saveIdentity();
+    renderNameGate();
+    draw();
+  }
 
   function normalizeNameEntryMode(mode) {
     return mode === 'blank' ? 'blank' : mode === 'default' ? 'default' : null;
@@ -1765,15 +2164,17 @@ window.MP_PUSHER_CONFIG = {
   function renderNameGate() {
     nameGate.hidden = nameConfirmed;
     if (nameConfirmed) return;
-    const waiting = !nameEntryMode;
+    const waiting = !nameEntryMode || !identityAssignmentKnown;
     nameGateInput.disabled = waiting;
     nameGateHelp.textContent = waiting
-      ? 'ホストの設定を確認しています…'
+      ? 'ホストからあなたの色の割り振りを確認しています…'
       : nameEntryMode === 'blank'
         ? 'ホストの画面が見える前に、名前を入力してください。' +
-          '色は自動で割り振られています。'
+          '左の色があなたの色です（会議の中で重ならないよう' +
+          'ホストが割り振りました）。'
         : '名前が入っています。そのままでよければEnterで入れます。' +
-          '書き換えても構いません。色は自動で割り振られています。';
+          '書き換えても構いません。左の色があなたの色です' +
+          '（会議の中で重ならないようホストが割り振りました）。';
     nameGateButton.disabled = waiting ||
       (nameEntryMode === 'blank' && !nameGateInput.value.trim());
   }
@@ -1817,16 +2218,16 @@ window.MP_PUSHER_CONFIG = {
       return false;
     }
     identity.name = name;
+    identity.nameCustom = name !== assignedDefaultName;
     nameInput.value = name;
-    try {
-      localStorage.setItem(IDENTITY_KEY, JSON.stringify(identity));
-    } catch (e) { /* identity still applies for this page */ }
+    saveIdentity();
     for (const obj of objects.values()) {
       if (obj.ownerId === identity.ownerId) obj.ownerName = name;
     }
     nameConfirmed = true;
     nameGateDirty = false;
     renderNameGate();
+    updateLeaveButton();
     // Introduce ourselves now that the name is settled. On the
     // extension page the port may already be connected (hello was
     // held back); on the network routes the data channel opens
@@ -1883,6 +2284,9 @@ window.MP_PUSHER_CONFIG = {
   const makeAnswerButton = document.getElementById('make-answer-button');
   const copyAnswerButton = document.getElementById('copy-answer-button');
   const disconnectButton = document.getElementById('disconnect-button');
+  const rejoinLocalButton =
+    document.getElementById('rejoin-local-button');
+  let intentionalLocalLeave = false;
   const joinCodeInputs = Array.from(
     document.querySelectorAll('.join-digit-input'));
   const joinPusherButton = document.getElementById('join-pusher-button');
@@ -1980,10 +2384,11 @@ window.MP_PUSHER_CONFIG = {
           '注釈は変更できませんが、JSON保存とPNG保存はできます。',
       ],
       left: [
-        '切断しました',
+        '会議から退出しました',
         '表示中の画面は、最後に受け取った静止画です。' +
           '注釈は変更できませんが、JSON保存とPNG保存はできます。' +
-          '再び参加するには、ホストに新しい参加コードを出してもらってください。',
+          '再び参加するには、ホストに新しい参加コードを出してもらってください。' +
+          '同じChromeの場合は下の「同じChromeで再参加する」も使えます。',
       ],
     }[status];
     if (!copy) {
@@ -2055,20 +2460,26 @@ window.MP_PUSHER_CONFIG = {
       statusText.textContent = '未接続';
       return;
     }
+    intentionalLocalLeave = false;
+    if (rejoinLocalButton) rejoinLocalButton.hidden = true;
     port = chrome.runtime.connect({ name: 'participant' });
     localConnected = true;
     setConnectStatus('同一Chrome内で接続中（別PCから入る場合は参加コードを使ってください）', true);
-    // Hello waits until the name gate is confirmed, so the roster
-    // never shows a name the participant has not settled on. The
-    // gate overlay covers the page meanwhile, so synced screenshots
-    // are not visible before that either.
-    if (nameConfirmed) {
-      try { port.postMessage({ type: 'hello', identity }); } catch (e) {}
-    }
+    // Claim the unique color first; hello waits until the name gate
+    // is confirmed, so the roster never shows a name the participant
+    // has not settled on, and the host syncs the screen only after
+    // hello. The gate overlay covers the page meanwhile.
+    try {
+      port.postMessage(nameConfirmed
+        ? { type: 'hello', identity }
+        : { type: 'identity-claim', identity });
+    } catch (e) {}
     port.onMessage.addListener(handleMessage);
     port.onDisconnect.addListener(() => {
       localConnected = false;
       port = null;
+      updateLeaveButton();
+      if (intentionalLocalLeave) return;
       if (sessionStatus === 'active') {
         markDisconnected(
           '拡張との接続が切れました。再接続を待っています。' +
@@ -2128,7 +2539,7 @@ window.MP_PUSHER_CONFIG = {
         '同じネットワークにつながっているか、VPNやファイアウォールが' +
         '端末同士の通信を止めていないか確認して、ホストから新しい' +
         '招待リンクをもらって入り直してください。' +
-        '下の診断表示をホストに伝えてください。';
+        '下の「診断表示」を開いて、その内容をホストに伝えてください。';
       pusherJoinStatus.textContent = text;
       setConnectStatus('未接続（直接接続を確立できませんでした）');
       if (peerConnection) {
@@ -2177,17 +2588,24 @@ window.MP_PUSHER_CONFIG = {
             '接続しました。現在の共有ページ・注釈・参加者名簿を同期しています。';
           stopPusherWaiting();
         }
-        disconnectButton.disabled = false;
-        send({ type: 'hello', identity });
+        updateLeaveButton();
+        if (nameConfirmed) {
+          send({ type: 'hello', identity });
+        } else {
+          // Manual route: the host assigns the color and reports its
+          // name-entry mode, then the gate opens; hello follows.
+          setConnectStatus('接続しました。名前を確認してください。');
+          send({ type: 'identity-claim', identity });
+        }
       });
       dataChannel.addEventListener('close', () => {
         clearRtcConnectWatch();
         dataChannel = null;
         rtcSend = null;
-        disconnectButton.disabled = true;
+        updateLeaveButton();
         setPusherJoinBusy(false);
         if (intentionalRtcDisconnect) {
-          setConnectStatus('切断しました。再接続するには、ホストに新しい参加コードを出してもらってください。');
+          setConnectStatus('退出しました。再参加するには、ホストに新しい参加コードを出してもらってください。');
         } else if (sessionStatus === 'ended') {
           setConnectStatus('ホストが共有を終了しました');
         } else {
@@ -2212,7 +2630,7 @@ window.MP_PUSHER_CONFIG = {
               'つながっているか、VPNやファイアウォールが端末同士の' +
               '通信を止めていないか確認して、ホストから新しい' +
               '招待リンクをもらって入り直してください。' +
-              '下の診断表示をホストに伝えてください。';
+              '下の「診断表示」を開いて、その内容をホストに伝えてください。';
             setConnectStatus('未接続（直接接続を確立できませんでした）');
             closePusherClient();
             resetJoinCodeEntry();
@@ -2246,11 +2664,11 @@ window.MP_PUSHER_CONFIG = {
 
   async function makeManualOfferCode() {
     try {
-      setConnectStatus('名前を確認してください（接続コード手渡し方式・予備）');
-      // The host's name-entry mode cannot ride along in this route
-      // (the participant speaks first), so the name is confirmed with
-      // the default prefilled form before the offer exists.
-      await showNameGate('default');
+      // The name gate waits until the data channel is open: only
+      // then can the host assign this participant's unique color and
+      // report its name-entry mode, so the gate shows the real
+      // color and default name. The host syncs nothing before hello.
+      identityAssignmentKnown = false;
       setConnectStatus('招待コードを作成中…（接続コード手渡し方式・予備）');
       answerCodeOutput.value = await makeOfferCode('manual');
       startRtcConnectWatch('manual');
@@ -2359,7 +2777,7 @@ window.MP_PUSHER_CONFIG = {
     if (e && e.code === 'send-timeout') {
       return 'Pusherへの接続が完了せず、参加申し込みを送れませんでした。' +
         'ネットワークを確認して、もう一度参加してください。' +
-        '繰り返す場合は、下の診断表示をホストに伝えてください。';
+        '繰り返す場合は、下の「診断表示」を開いて、その内容をホストに伝えてください。';
     }
     if (/参加手続きが中断/.test(message)) return message;
     return '接続できませんでした。コードが合っているか確認して、' +
@@ -2467,7 +2885,7 @@ window.MP_PUSHER_CONFIG = {
                 : 'Pusherに接続できませんでした。ネットワークや' +
                   'プロキシ、広告ブロックがWebSocketを止めていないか' +
                   '確認して、もう一度参加してください。繰り返す' +
-                  '場合は、下の診断表示をホストに伝えてください。';
+                  '場合は、下の「診断表示」を開いて、その内容をホストに伝えてください。';
             setConnectStatus('未接続');
             closePusherClient();
             resetJoinCodeEntry();
@@ -2514,11 +2932,17 @@ window.MP_PUSHER_CONFIG = {
             if (pusherOfferAttemptId === attemptId) {
               // Acknowledgement re-sent while the name gate is up:
               // only a mode change matters, and only before typing.
+              if (payload.identityAssignment) {
+                applyIdentityAssignment(payload.identityAssignment);
+              }
               if (!nameConfirmed) showNameGate(payload.nameEntryMode);
               return;
             }
             pusherOfferAttemptId = attemptId;
             acknowledged = true;
+            if (payload.identityAssignment) {
+              applyIdentityAssignment(payload.identityAssignment);
+            }
             stopPusherWaiting();
             setConnectStatus('接続中…（Pusher方式）');
             showPusherDiagnostic(
@@ -2616,6 +3040,14 @@ window.MP_PUSHER_CONFIG = {
         // an unconfirmed default is never sent as if it were settled.
         name: nameConfirmed ? identity.name : '',
         color: identity.color,
+        // Identity claim for unique-color assignment. The host
+        // reserves the color before acknowledging, so the name gate
+        // shows the assigned color and matching default name. A
+        // custom name is sent only as a claim hint, never rewritten.
+        preferredColor: identity.color,
+        preferredName: identity.nameCustom ? identity.name : '',
+        nameCustom: !!identity.nameCustom,
+        kind: identity.kind || 'human',
       }).then(() => {
         pusherSendCount++;
         showPusherDiagnostic(
@@ -2803,7 +3235,22 @@ window.MP_PUSHER_CONFIG = {
       answerCodeOutput.select();
     }
   });
-  disconnectButton.addEventListener('click', () => {
+  function updateLeaveButton() {
+    // 退出する stays in the toolbar, visible while watching the
+    // shared screen, instead of inside the folded connection panel.
+    disconnectButton.disabled = !(nameConfirmed && hasTransport() &&
+      sessionStatus !== 'left');
+  }
+
+  disconnectButton.addEventListener('click', async () => {
+    if (disconnectButton.disabled) return;
+    disconnectButton.disabled = true;
+    const wasLocal = localConnected && !dataChannel;
+    // Tell the host this is a voluntary leave before closing the
+    // transport, so it is recorded as 退席 rather than a browser
+    // close / network drop (切断).
+    try { send({ type: 'leave' }); } catch (e) {}
+    await new Promise((resolve) => setTimeout(resolve, 350));
     intentionalRtcDisconnect = true;
     closePusherClient();
     lastAutoJoinCode = null;
@@ -2815,23 +3262,52 @@ window.MP_PUSHER_CONFIG = {
     }
     dataChannel = null;
     rtcSend = null;
-    disconnectButton.disabled = true;
-    setConnectStatus('切断しました。再接続するには、ホストに新しい参加コードを出してもらってください。');
-    if (!localConnected && sessionStatus !== 'ended') {
-      sharing = false;
-      setSessionStatus('left');
+    if (wasLocal && port) {
+      intentionalLocalLeave = true;
+      try { port.disconnect(); } catch (e) { /* already gone */ }
+      port = null;
+      localConnected = false;
     }
-    if (!localConnected) {
-      // Joining again is a new join: the name gate applies again
-      // under whatever mode the host has set by then. The gate
-      // itself stays hidden until the next offer arrives, so the
-      // last still image and export buttons remain reachable.
-      nameConfirmed = false;
-      nameEntryMode = null;
-      nameGateDirty = false;
-      nameGate.hidden = true;
-    }
+    sharing = false;
+    currentPageId = null;
+    hostDisplayStatus = 'none';
+    setSessionStatus('left');
+    setConnectStatus(
+      '退出しました。再参加するには、ホストに新しい参加コードを' +
+      '出してもらってください。');
+    if (rejoinLocalButton) rejoinLocalButton.hidden = !wasLocal;
+    // Joining again is a new join: the name gate applies again under
+    // whatever mode the host has set by then. The gate itself stays
+    // hidden until the next connection, so the last still image and
+    // export buttons remain reachable.
+    nameConfirmed = false;
+    nameEntryMode = null;
+    identityAssignmentKnown = false;
+    assignedDefaultName = null;
+    nameGateDirty = false;
+    nameGate.hidden = true;
+    renderPageBar();
+    renderViewers();
+    updateLeaveButton();
+    updateStatus();
+    draw();
   });
+
+  if (rejoinLocalButton) {
+    rejoinLocalButton.addEventListener('click', () => {
+      rejoinLocalButton.hidden = true;
+      connect();
+    });
+  }
+
+  // Heartbeat: lets the host tell a silent network drop from a live
+  // participant within seconds, instead of waiting for WebRTC ICE
+  // timers alone. It carries no screen or annotation data.
+  setInterval(() => {
+    if (nameConfirmed && hasTransport() && sessionStatus !== 'left') {
+      try { send({ type: 'heartbeat' }); } catch (e) {}
+    }
+  }, 2000);
 
   function clampZoom(value) {
     const n = Number(value);
@@ -2871,7 +3347,8 @@ window.MP_PUSHER_CONFIG = {
   }
 
   function updateZoomControls() {
-    zoomResetButton.textContent = Math.round(zoom * 100) + '%';
+    window.MPIcons.setButton(zoomResetButton, 'zoomReset',
+      Math.round(zoom * 100) + '%');
     zoomOutButton.disabled = zoom <= MIN_ZOOM + 0.0001;
     zoomInButton.disabled = zoom >= MAX_ZOOM - 0.0001;
   }
@@ -3015,14 +3492,17 @@ window.MP_PUSHER_CONFIG = {
   function renderViewers() {
     if (!viewerPanel || !viewerChips) return;
     viewerToggleButton.classList.toggle('active', showViewers);
+    window.MPIcons.setButton(viewerToggleButton,
+      showViewers ? 'group' : 'visibilityOff', '見ている人');
     viewerPanel.hidden = !showViewers || !viewingPageId;
     if (viewerPanel.hidden) return;
     viewerChips.textContent = '';
     // Host first: whether the host is presenting this page right now.
-    if (currentPageId && currentPageId === viewingPageId) {
+    const hostPageId = effectiveHostPageId();
+    if (hostPageId && hostPageId === viewingPageId) {
       viewerChips.appendChild(
         viewerChip('host', 'ホスト表示中', '#ffb59d', false));
-    } else if (currentPageId) {
+    } else if (hostPageId) {
       viewerChips.appendChild(
         viewerChip('host', 'ホストは別タブ', '#ffb59d', true));
     } else if (sharing) {
@@ -3059,9 +3539,9 @@ window.MP_PUSHER_CONFIG = {
     viewerPanel.dataset.viewerNames =
       here.map((entry) => entry.name).join('、');
     viewerPanel.dataset.hostHere =
-      currentPageId && currentPageId === viewingPageId ? '1' : '';
+      hostPageId && hostPageId === viewingPageId ? '1' : '';
     viewerPanel.dataset.hostDisplay = sharing
-      ? (currentPageId ? 'presenting' : 'none') : '';
+      ? (hostPageId ? 'presenting' : 'none') : '';
   }
 
   viewerToggleButton.addEventListener('click', () => {
@@ -3082,7 +3562,13 @@ window.MP_PUSHER_CONFIG = {
 
   function handleMessage(msg) {
     if (!msg || !msg.type) return;
-    if (msg.type === 'screenshot') {
+    if (msg.type === 'identity-assignment') {
+      applyIdentityAssignment(msg.assignment);
+      if (!nameConfirmed && msg.settings &&
+          msg.settings.nameEntryMode) {
+        showNameGate(msg.settings.nameEntryMode);
+      }
+    } else if (msg.type === 'screenshot') {
       if (msg.pageId) {
         screenshots.set(msg.pageId, msg.dataUrl);
         if (msg.viewport) screenshotViewports.set(msg.pageId, msg.viewport);
@@ -3102,6 +3588,8 @@ window.MP_PUSHER_CONFIG = {
       applyState(msg.state);
     } else if (msg.type === 'sharing-ended') {
       sharing = false;
+      currentPageId = null;
+      hostDisplayStatus = 'none';
       setSessionStatus('ended');
       if (msg.state) applyState(msg.state);
     } else if (msg.type === 'object-upsert' && msg.object) {
@@ -3110,13 +3598,15 @@ window.MP_PUSHER_CONFIG = {
     } else if (msg.type === 'object-delete') {
       objects.delete(msg.id);
       if (selectedId === msg.id) selectedId = null;
-      updateDeleteButton();
+      if (inspectedOtherId === msg.id) inspectedOtherId = null;
+      updateSelectionUi();
       draw();
     } else if (msg.type === 'object-rejected') {
       // The host does not accept comments on that page.
       objects.delete(msg.id);
       if (selectedId === msg.id) selectedId = null;
-      updateDeleteButton();
+      if (inspectedOtherId === msg.id) inspectedOtherId = null;
+      updateSelectionUi();
       draw();
     } else if (msg.type === 'identity') {
       for (const obj of objects.values()) {
@@ -3135,7 +3625,8 @@ window.MP_PUSHER_CONFIG = {
     } else if (msg.type === 'clear-objects') {
       objects.clear();
       selectedId = null;
-      updateDeleteButton();
+      inspectedOtherId = null;
+      updateSelectionUi();
       draw();
     } else if (msg.type === 'laser') {
       if (!msg.ownerId || msg.ownerId === identity.ownerId) return;
@@ -3184,6 +3675,7 @@ window.MP_PUSHER_CONFIG = {
     savePageViewState(viewingPageId);
     drag = null;
     selectedId = null;
+    inspectedOtherId = null;
     laserPoints = [];
     viewingPageId = pageId;
     const viewState = pageViewStates.get(pageId);
@@ -3197,16 +3689,66 @@ window.MP_PUSHER_CONFIG = {
     scheduleViewingSend(true);
   }
 
+  // The only page that may carry the ホスト表示中 mark. Stopping one
+  // tab, stopping all tabs, the meeting ending, or this participant
+  // leaving all clear it, even if a stale state still names a page.
+  function effectiveHostPageId() {
+    if (!sharing || sessionStatus === 'left' ||
+        sessionStatus === 'ended' ||
+        hostDisplayStatus !== 'presenting' || !currentPageId) {
+      return null;
+    }
+    const page = pages.get(currentPageId);
+    if (!page || !page.shared || page.shareStopped || page.tabClosed) {
+      return null;
+    }
+    return currentPageId;
+  }
+
+  function hostIsPresenting() {
+    return !!effectiveHostPageId();
+  }
+
   function renderPageBar() {
     pageBar.hidden = pages.size === 0;
-    followButton.classList.toggle('active', followMode);
+    const presenting = hostIsPresenting();
+    // Following needs a tab the host is actually presenting. While
+    // the host displays no shared tab (another app/tab, minimized
+    // window, or sharing ended) the button is disabled with the
+    // reason beside it. A participant who was following stays on
+    // the last viewed tab in a waiting state and resumes following
+    // automatically when the host presents a shared tab again;
+    // pinning another tab meanwhile cancels that intent.
+    followButton.disabled = !presenting;
+    followButton.classList.toggle('active', followMode && presenting);
+    followButton.classList.toggle('waiting', followMode && !presenting && sharing);
+    window.MPIcons.setButton(followButton, 'follow', presenting
+      ? (followMode ? 'ホストに追従中' : 'ホストに追従')
+      : (followMode && sharing ? 'ホストに追従（待機中）' : 'ホストに追従'));
+    followButton.title = presenting
+      ? (followMode
+        ? 'ホストが表示しているタブに追従しています'
+        : 'ホストが表示しているタブに追従します')
+      : (sharing
+        ? 'ホストが共有タブを表示していないため、追従できません'
+        : '共有が終了しているため、追従できません');
+    followStatus.textContent = presenting
+      ? ''
+      : (sharing
+        ? (followMode
+          ? 'ホストが共有タブを表示していません。最後に見ていたタブに留まり、表示が戻ると追従を再開します。'
+          : 'ホストが共有タブを表示していません。表示が戻ると追従できます。')
+        : '共有が終了しているため、追従できません。');
+    followStatus.hidden = presenting;
     pageList.textContent = '';
     for (const page of pages.values()) {
-      const isHostCurrent = page.pageId === currentPageId;
+      const isHostCurrent = page.pageId === effectiveHostPageId();
       const isViewing = page.pageId === viewingPageId;
       const button = document.createElement('button');
       button.dataset.pageId = page.pageId;
       button.className = 'page-tab';
+      button.title = page.title + '\n' + page.url +
+        '\nクリックでこのタブを表示します';
       button.setAttribute('role', 'tab');
       button.setAttribute('aria-selected', String(isViewing));
       button.classList.toggle('viewing', isViewing);
@@ -3214,6 +3756,8 @@ window.MP_PUSHER_CONFIG = {
       button.classList.toggle('comments-disabled', !page.commentsEnabled);
       button.classList.toggle('tab-closed', !!page.tabClosed);
       button.classList.toggle('share-stopped', !!page.shareStopped);
+      button.insertAdjacentHTML('afterbegin',
+        window.MPIcons ? window.MPIcons.svg('tab') : '');
       if (isHostCurrent) {
         const dot = document.createElement('span');
         dot.className = 'tab-host-dot';
@@ -3299,7 +3843,8 @@ window.MP_PUSHER_CONFIG = {
       button.disabled = !annotate;
     });
     colorInput.disabled = !annotate;
-    canvas.style.cursor = annotate ? 'crosshair' : 'default';
+    canvas.style.cursor = !annotate ? 'default'
+      : tool === 'select' ? 'default' : 'crosshair';
     if (!annotate) updateDeleteButton();
     if (sessionStatus === 'ended') {
       statusText.textContent = 'ホストが共有を終了しました（静止画・保存できます）';
@@ -3316,10 +3861,12 @@ window.MP_PUSHER_CONFIG = {
     } else if (page) {
       statusText.textContent =
         '共有中: ' + page.title +
-        (followMode ? '（ホストに追従）' : '（このページに固定）') +
-        (!currentPageId
+        (followMode
+          ? (effectiveHostPageId() ? '（ホストに追従中）' : '（追従待機中・最後に見ていたタブ）')
+          : '（このページに固定）') +
+        (!effectiveHostPageId()
           ? '（ホストは共有タブを表示していません・最後の画面）'
-          : (lastPaused && viewingPageId === currentPageId
+          : (lastPaused && viewingPageId === effectiveHostPageId()
             ? '（画面の取り込みは一時停止中）' : ''));
     } else {
       statusText.textContent = '共有中';
@@ -3356,10 +3903,15 @@ window.MP_PUSHER_CONFIG = {
     currentPageId = state.currentPageId || null;
     hostDisplayStatus = state.hostDisplayStatus ||
       (currentPageId ? 'presenting' : 'none');
-    if (followMode && currentPageId) {
-      setViewingPage(currentPageId);
+    if (!sharing) {
+      currentPageId = null;
+      hostDisplayStatus = 'none';
+    }
+    const hostPageId = effectiveHostPageId();
+    if (followMode && hostPageId) {
+      setViewingPage(hostPageId);
     } else if (!viewingPageId || !pages.has(viewingPageId)) {
-      setViewingPage(currentPageId || (pages.keys().next().value ?? null));
+      setViewingPage(hostPageId || (pages.keys().next().value ?? null));
     }
     if (state.viewing) viewingState = state.viewing;
     renderPageBar();
@@ -3388,6 +3940,9 @@ window.MP_PUSHER_CONFIG = {
       joined: 'が参加しました',
       rejoined: 'が再参加しました',
       left: 'が退席しました',
+      disconnected:
+        'との接続が切れました（ブラウザを閉じたか、' +
+        'ネットワーク切断の可能性があります）',
     }[latest.kind];
     if (!text) return;
     presenceNotice.textContent = latest.name + text;
@@ -3399,16 +3954,26 @@ window.MP_PUSHER_CONFIG = {
   }
 
   function renderRoster() {
-    const names = participants
-      .filter((p) => p.status === 'connected')
-      .map((p) => p.name + (p.ownerId === identity.ownerId ? '（あなた）' : ''));
-    rosterBar.hidden = names.length === 0;
-    rosterList.textContent = names.join('、');
+    rosterBar.hidden = participants.length === 0;
+    rosterList.textContent = '';
+    participants.forEach((person, index) => {
+      if (index) rosterList.appendChild(document.createTextNode('、'));
+      const dot = document.createElement('span');
+      dot.className = 'roster-color-dot';
+      dot.style.background = person.color || '#757575';
+      dot.title = 'この参加者の色';
+      const status = person.status === 'left' ? '（退席）'
+        : person.status === 'disconnected' ? '（切断）' : '';
+      rosterList.append(dot, document.createTextNode(
+        person.name + status +
+        (person.ownerId === identity.ownerId ? '（あなた）' : '')));
+    });
   }
 
   followButton.addEventListener('click', () => {
+    if (!hostIsPresenting()) return;
     followMode = true;
-    if (currentPageId) setViewingPage(currentPageId);
+    if (effectiveHostPageId()) setViewingPage(effectiveHostPageId());
     renderPageBar();
     updateStatus();
     scheduleViewingSend(true);
@@ -3450,12 +4015,13 @@ window.MP_PUSHER_CONFIG = {
       window.MPShapes.drawObject(ctx, obj, toPx(obj), {
         label: true,
         selected: obj.id === selectedId,
+        selectedOther: obj.id === inspectedOtherId,
       });
     }
     const now = Date.now();
     laserPoints = laserPoints.filter((p) => now - p.t <= LASER_FADE_MS);
     const pxPoints = laserPoints.map((p) => ({ x: p.x * w, y: p.y * h, t: p.t }));
-    window.MPShapes.drawLaser(ctx, pxPoints, currentColor, now, LASER_FADE_MS);
+    window.MPShapes.drawLaser(ctx, pxPoints, identity.color, now, LASER_FADE_MS);
     remoteLaserTrails = remoteLaserTrails.filter((trail) => {
       trail.points = trail.points.filter((p) => now - p.t <= LASER_FADE_MS);
       return trail.points.length > 0;
@@ -3491,8 +4057,9 @@ window.MP_PUSHER_CONFIG = {
   nameInput.addEventListener('change', () => {
     const name = nameInput.value.trim() || identity.name;
     identity.name = name;
+    identity.nameCustom = name !== assignedDefaultName;
     nameInput.value = name;
-    localStorage.setItem(IDENTITY_KEY, JSON.stringify(identity));
+    saveIdentity();
     for (const obj of objects.values()) {
       if (obj.ownerId === identity.ownerId) obj.ownerName = name;
     }
@@ -3519,16 +4086,55 @@ window.MP_PUSHER_CONFIG = {
         b.classList.toggle('active', b === button));
       if (tool !== 'select') {
         selectedId = null;
-        updateDeleteButton();
+        inspectedOtherId = null;
+        updateSelectionUi();
         draw();
+      } else {
+        updateSelectionUi();
       }
     });
   });
 
-  function updateDeleteButton() {
+  function updateSelectionUi() {
     const selected = selectedId && objects.get(selectedId);
-    deleteButton.disabled = !(canAnnotate() && selected &&
+    const other = inspectedOtherId && objects.get(inspectedOtherId);
+    const ownSelected = !!(selected &&
       selected.ownerId === identity.ownerId);
+    deleteButton.disabled = !(canAnnotate() && ownSelected);
+    if (ownSelected && canAnnotate()) {
+      selectionStatus.textContent =
+        '自分の注釈を選択中です。ドラッグで移動、四隅の四角で' +
+        '大きさ変更、「削除」ボタンかDeleteキーで削除できます。';
+      deleteButton.title = '選択中の自分の注釈を削除します（Deleteキーでも可）';
+    } else if (other) {
+      selectionStatus.textContent =
+        'これは' + (other.ownerName || '他の参加者') + 'さんの注釈です。' +
+        '移動・大きさ変更・削除はできません。' +
+        '自分の注釈を選ぶと操作できます。';
+      deleteButton.title =
+        '他人の注釈は削除できません。選択ツールで自分の注釈を選んでください';
+    } else if (!canAnnotate()) {
+      selectionStatus.textContent =
+        'いまは注釈できません。共有中タブでコメント受付が' +
+        '始まると、選択・移動・削除ができます。';
+      deleteButton.title = 'いまは注釈できないため削除もできません';
+    } else {
+      selectionStatus.textContent =
+        '削除するには、選択ツールで自分の注釈を選んでください。' +
+        '選ぶと四隅の四角で大きさも変えられます。';
+      deleteButton.title =
+        '削除するには、選択ツールで自分の注釈を選んでください';
+    }
+  }
+
+  function updateDeleteButton() {
+    updateSelectionUi();
+  }
+
+  function clearSelection() {
+    selectedId = null;
+    inspectedOtherId = null;
+    updateSelectionUi();
   }
 
   function deleteSelected() {
@@ -3538,7 +4144,11 @@ window.MP_PUSHER_CONFIG = {
     objects.delete(selectedId);
     send({ type: 'object-delete', id: selectedId });
     selectedId = null;
-    updateDeleteButton();
+    inspectedOtherId = null;
+    updateSelectionUi();
+    selectionStatus.textContent =
+      '注釈を削除しました。別の注釈を消すときは、選択ツールで' +
+      '自分の注釈を選んでください。';
     draw();
   }
 
@@ -3630,11 +4240,37 @@ window.MP_PUSHER_CONFIG = {
     return null;
   }
 
-  function onResizeHandle(obj, pos) {
+  // Four corner handles, drawn at a constant 14 CSS px. The hit
+  // tolerance is in screen pixels too, so handles stay grabbable at
+  // 100%-300% zoom. Returns 'nw' | 'ne' | 'sw' | 'se' | null.
+  function resizeHandleAt(obj, pos) {
     const { w, h } = stageSize();
-    const hx = obj.x + obj.w;
-    const hy = obj.y + obj.h;
-    return Math.abs(pos.x - hx) * w <= 10 && Math.abs(pos.y - hy) * h <= 10;
+    const corners = [
+      ['nw', obj.x, obj.y],
+      ['ne', obj.x + obj.w, obj.y],
+      ['sw', obj.x, obj.y + obj.h],
+      ['se', obj.x + obj.w, obj.y + obj.h],
+    ];
+    for (const [name, cx, cy] of corners) {
+      if (Math.abs(pos.x - cx) * w <= 14 &&
+          Math.abs(pos.y - cy) * h <= 14) {
+        return name;
+      }
+    }
+    return null;
+  }
+
+  function selectionCursor(pos) {
+    if (tool !== 'select' || !canAnnotate()) return '';
+    const selected = selectedId && objects.get(selectedId);
+    if (selected && selected.ownerId === identity.ownerId) {
+      const handle = resizeHandleAt(selected, pos);
+      if (handle === 'nw' || handle === 'se') return 'nwse-resize';
+      if (handle === 'ne' || handle === 'sw') return 'nesw-resize';
+    }
+    const hit = hitTest(pos);
+    if (!hit) return 'default';
+    return hit.ownerId === identity.ownerId ? 'move' : 'not-allowed';
   }
 
   function flushLaser() {
@@ -3644,7 +4280,7 @@ window.MP_PUSHER_CONFIG = {
       pageId: viewingPageId,
       ownerId: identity.ownerId,
       ownerName: identity.name,
-      color: currentColor,
+      color: identity.color,
       points: laserBatch,
     });
     laserBatch = [];
@@ -3709,23 +4345,39 @@ window.MP_PUSHER_CONFIG = {
       flushLaser();
       if (rafId == null) rafId = requestAnimationFrame(animateLaser);
     } else if (tool === 'select') {
-      const hit = hitTest(pos);
+      const selected = selectedId && objects.get(selectedId);
+      const handle = selected && selected.ownerId === identity.ownerId
+        ? resizeHandleAt(selected, pos) : null;
+      const hit = handle ? selected : hitTest(pos);
       if (hit && hit.ownerId === identity.ownerId) {
         selectedId = hit.id;
+        inspectedOtherId = null;
         colorInput.value = hit.color;
         currentColor = hit.color;
         drag = {
-          kind: onResizeHandle(hit, pos) ? 'resize' : 'move',
+          kind: handle ? 'resize' : 'move',
+          handle,
           id: hit.id,
           startX: pos.x,
           startY: pos.y,
           orig: { ...hit },
         };
+        canvas.style.cursor = handle
+          ? selectionCursor(pos) : 'move';
+      } else if (hit) {
+        // Someone else's annotation: show whose it is and that it
+        // cannot be moved, resized, or deleted here.
+        selectedId = null;
+        inspectedOtherId = hit.id;
+        drag = null;
+        canvas.style.cursor = 'not-allowed';
       } else {
         selectedId = null;
+        inspectedOtherId = null;
         drag = null;
+        canvas.style.cursor = 'default';
       }
-      updateDeleteButton();
+      updateSelectionUi();
       draw();
     } else {
       // Shape creation by drag; star/triangle also accept a simple click.
@@ -3755,7 +4407,12 @@ window.MP_PUSHER_CONFIG = {
     if (activePointers.has(e.pointerId)) {
       activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     }
-    if (!drag) return;
+    if (!drag) {
+      if (tool === 'select' && canAnnotate()) {
+        canvas.style.cursor = selectionCursor(relPos(e));
+      }
+      return;
+    }
     if (drag.kind === 'pinch' && pinch && activePointers.size >= 2) {
       const [a, b] = Array.from(activePointers.values());
       const distance = Math.hypot(a.x - b.x, a.y - b.y);
@@ -3802,14 +4459,36 @@ window.MP_PUSHER_CONFIG = {
     } else if (drag.kind === 'move') {
       const obj = objects.get(drag.id);
       if (!obj) return;
-      obj.x = drag.orig.x + (pos.x - drag.startX);
-      obj.y = drag.orig.y + (pos.y - drag.startY);
+      obj.x = Math.min(1 - obj.w, Math.max(0,
+        drag.orig.x + (pos.x - drag.startX)));
+      obj.y = Math.min(1 - obj.h, Math.max(0,
+        drag.orig.y + (pos.y - drag.startY)));
       draw();
     } else if (drag.kind === 'resize') {
       const obj = objects.get(drag.id);
       if (!obj) return;
-      obj.w = Math.max(0.01, drag.orig.w + (pos.x - drag.startX));
-      obj.h = Math.max(0.01, drag.orig.h + (pos.y - drag.startY));
+      // The opposite corner stays anchored. Minimum size is in
+      // screen pixels (sticky notes keep room for their header), so
+      // an annotation cannot be shrunk past grabbable at any zoom.
+      const { w, h } = stageSize();
+      const minW = (obj.type === 'sticky' ? 90 : 24) / Math.max(1, w);
+      const minH = (obj.type === 'sticky' ? 64 : 24) / Math.max(1, h);
+      const left = drag.orig.x;
+      const top = drag.orig.y;
+      const right = drag.orig.x + drag.orig.w;
+      const bottom = drag.orig.y + drag.orig.h;
+      let x1 = left;
+      let y1 = top;
+      let x2 = right;
+      let y2 = bottom;
+      if (drag.handle.includes('w')) x1 = Math.min(pos.x, right - minW);
+      if (drag.handle.includes('e')) x2 = Math.max(pos.x, left + minW);
+      if (drag.handle.includes('n')) y1 = Math.min(pos.y, bottom - minH);
+      if (drag.handle.includes('s')) y2 = Math.max(pos.y, top + minH);
+      obj.x = Math.max(0, x1);
+      obj.y = Math.max(0, y1);
+      obj.w = Math.min(1, x2) - obj.x;
+      obj.h = Math.min(1, y2) - obj.y;
       draw();
     }
   });
@@ -3868,7 +4547,8 @@ window.MP_PUSHER_CONFIG = {
         send({ type: 'object-upsert', object: obj });
         if (obj.type === 'sticky') {
           selectedId = obj.id;
-          updateDeleteButton();
+          inspectedOtherId = null;
+          updateSelectionUi();
           openStickyEditor(obj);
         }
       }
@@ -3967,6 +4647,7 @@ window.MP_PUSHER_CONFIG = {
       statusText: statusText.textContent,
       followMode,
       currentPageId,
+      effectiveHostPageId: effectiveHostPageId(),
       hostDisplayStatus,
       viewingPageId,
       pages: Array.from(pages.values()),
@@ -3987,7 +4668,7 @@ window.MP_PUSHER_CONFIG = {
       viewingState,
       ownViewing,
       zoom,
-      zoomLabel: zoomResetButton.textContent,
+      zoomLabel: Math.round(zoom * 100) + '%',
       zoomOutDisabled: zoomOutButton.disabled,
       zoomInDisabled: zoomInButton.disabled,
       screenshotBaseSize: screenshotBaseSize(),
@@ -4012,6 +4693,13 @@ window.MP_PUSHER_CONFIG = {
       nameGateHidden: nameGate.hidden,
       nameGateValue: nameGateInput.value,
       nameGateButtonDisabled: nameGateButton.disabled,
+      identityAssignmentKnown,
+      assignedDefaultName,
+      selectedId,
+      inspectedOtherId,
+      selectionStatus: selectionStatus.textContent,
+      deleteDisabled: deleteButton.disabled,
+      deleteTitle: deleteButton.title,
       answerCode: answerCodeOutput.value,
       rtcConnected: !!(dataChannel && dataChannel.readyState === 'open'),
     }),
