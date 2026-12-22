@@ -278,6 +278,10 @@ button:disabled { opacity: 0.45; cursor: default; }
 .join-digit-input:focus { border-color: #0d8f9f; outline: none; }
 .join-digit-input:disabled { opacity: 0.45; }
 #pusher-join-status { min-height: 1.4em; margin: 4px 0; }
+.pusher-diagnostic {
+  font-family: monospace; font-size: 12px; color: #90a4ae;
+  margin: 2px 0; word-break: break-all;
+}
 #manual-connect-panel { margin-top: 10px; }
 #manual-connect-panel summary { cursor: pointer; color: #b0bec5; }
 #roster-bar {
@@ -439,6 +443,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
     <p id="join-code-hint" class="join-code-hint" role="alert" hidden></p>
     <button id="join-pusher-button" class="filled">参加する</button>
     <p id="pusher-join-status"></p>
+    <p id="pusher-diagnostic" class="pusher-diagnostic" hidden></p>
     <details id="manual-connect-panel">
       <summary>接続コード手渡し方式（予備）</summary>
       <p>ホストから受け取った招待コードを貼って「返信コードを作る」を押し、
@@ -937,6 +942,12 @@ window.MP_PUSHER_CONFIG = {
   const MAX_MESSAGE_AGE_MS = 10 * 60 * 1000;
   const MAX_FUTURE_SKEW_MS = 60 * 1000;
   const SECRET_PLACEHOLDER = 'REPLACE_WITH_MEETING_POINTER_SECRET';
+  // Pusher rejects client-event data over 10240 bytes with a
+  // non-fatal pusher:error (verified against the real service
+  // 2026-12-22). Our envelopes are a few hundred bytes, so this is
+  // a guard, not a normal path.
+  const MAX_CLIENT_EVENT_BYTES = 10240;
+  const SEND_QUEUE_TIMEOUT_MS = 15000;
   const CONFIG_INCOMPLETE_MESSAGE =
     'Pusher設定が未完了です。専用Pusherアプリのsecretを' +
     'pusher-config.jsへ入れてから、もう一度試してください。';
@@ -1154,6 +1165,44 @@ window.MP_PUSHER_CONFIG = {
     return bytesToHex(new Uint8Array(sig));
   }
 
+  // Status details handed to onStatus. `type` is one of:
+  //   subscribed | auth-error | client-events-disabled |
+  //   payload-too-large | pusher-error | subscription-error |
+  //   socket-error | closed | heartbeat-timeout
+  // `stage` says how far the connection got (connecting / connected /
+  // subscribing / subscribed), so the UI can tell "never connected"
+  // apart from "dropped after subscribing". `fatal` marks details
+  // after which this socket cannot be used for signaling.
+  function sanitizePusherMessage(message) {
+    return String(message || '')
+      .replace(/[0-9a-f]{32,}/gi, '<digest>')
+      .slice(0, 200);
+  }
+
+  function classifyPusherError(code, message, stage) {
+    const detail = String(message || '');
+    let type = 'pusher-error';
+    let fatal = false;
+    if (/invalid signature/i.test(detail)) {
+      // Private-channel auth failed: the secret used to sign does
+      // not match this app key/cluster. Pusher keeps the socket
+      // open after this error, but the subscription never succeeds,
+      // so for signaling it is fatal (verified 2026-12-22).
+      type = 'auth-error';
+      fatal = true;
+    } else if (/client events/i.test(detail)) {
+      type = 'client-events-disabled';
+      fatal = true;
+    } else if (/exceeds the allowed maximum/i.test(detail)) {
+      type = 'payload-too-large';
+    }
+    return {
+      type, stage, fatal,
+      code: code == null ? null : code,
+      message: sanitizePusherMessage(detail),
+    };
+  }
+
   function pusherTransport(config) {
     return {
       subscribe(channel, onEvent, onStatus) {
@@ -1162,64 +1211,160 @@ window.MP_PUSHER_CONFIG = {
         const socket = new WebSocket(wsUrl);
         let closed = false;
         let subscribed = false;
-        const queued = [];
-        const flush = () => {
-          while (queued.length && socket.readyState === WebSocket.OPEN) {
-            socket.send(queued.shift());
+        let stage = 'connecting';
+        let activityTimeoutMs = 120000;
+        let lastActivityAt = Date.now();
+        let pingSentAt = 0;
+        const queued = []; // {text, resolve, reject, timer}
+        const report = (detail) => { if (onStatus) onStatus(detail); };
+        const rejectQueued = (error) => {
+          while (queued.length) {
+            const entry = queued.shift();
+            clearTimeout(entry.timer);
+            entry.reject(error);
           }
         };
+        const flush = () => {
+          while (queued.length && subscribed &&
+              socket.readyState === WebSocket.OPEN) {
+            const entry = queued.shift();
+            clearTimeout(entry.timer);
+            socket.send(entry.text);
+            lastActivityAt = Date.now();
+            entry.resolve();
+          }
+        };
+        // Raw protocol clients must answer pusher:ping and send their
+        // own ping before the activity timeout, or Pusher drops the
+        // socket while the host is simply waiting for participants.
+        const heartbeat = setInterval(() => {
+          if (closed || socket.readyState !== WebSocket.OPEN) return;
+          const now = Date.now();
+          if (pingSentAt && now - pingSentAt > 30000) {
+            report({ type: 'heartbeat-timeout', stage, fatal: true,
+              code: null, message: 'pong not received' });
+            rejectQueued(new Error('Pusherとの接続が切れました'));
+            try { socket.close(); } catch (e) {}
+            return;
+          }
+          if (!pingSentAt &&
+              now - lastActivityAt > Math.max(30000, activityTimeoutMs - 30000)) {
+            pingSentAt = now;
+            socket.send(JSON.stringify({ event: 'pusher:ping', data: {} }));
+          }
+        }, 10000);
         socket.addEventListener('message', async (event) => {
+          lastActivityAt = Date.now();
+          pingSentAt = 0;
           let message;
           try { message = JSON.parse(event.data); } catch (e) { return; }
           if (message.event === 'pusher:connection_established') {
+            stage = 'connected';
             let socketId = '';
-            try { socketId = JSON.parse(message.data).socket_id; } catch (e) {}
+            try {
+              const data = JSON.parse(message.data);
+              socketId = data.socket_id;
+              if (data.activity_timeout) {
+                activityTimeoutMs = data.activity_timeout * 1000;
+              }
+            } catch (e) {}
             // Private-channel auth, signed locally with the dedicated
             // Meeting Pointer app secret from pusher-config.js.
             const auth = config.key + ':' + await hmacSha256Hex(
               config.secret, socketId + ':' + channel);
+            stage = 'subscribing';
             socket.send(JSON.stringify({
               event: 'pusher:subscribe', data: { channel, auth },
             }));
           } else if (message.event ===
               'pusher_internal:subscription_succeeded') {
             subscribed = true;
+            stage = 'subscribed';
             flush();
-            if (onStatus) onStatus('subscribed');
+            report({ type: 'subscribed', stage, fatal: false,
+              code: null, message: '' });
+          } else if (message.event === 'pusher:ping') {
+            socket.send(JSON.stringify({ event: 'pusher:pong', data: {} }));
           } else if (message.event === EVENT_NAME) {
             let data = message.data;
             if (typeof data === 'string') {
               try { data = JSON.parse(data); } catch (e) { return; }
             }
             onEvent(data);
-          } else if (message.event === 'pusher:error') {
+          } else if (message.event === 'pusher:error' ||
+              message.event === 'pusher:subscription_error' ||
+              message.event === 'pusher_internal:subscription_error') {
+            let code = null;
             let detail = '';
-            try { detail = JSON.parse(message.data).message || ''; } catch (e) {}
-            if (/client events/i.test(detail)) {
-              if (onStatus) onStatus('client-events-disabled');
-            } else if (onStatus) {
-              onStatus('error');
+            const raw = message.data;
+            const parsed = typeof raw === 'string'
+              ? (() => { try { return JSON.parse(raw); } catch (e) { return {}; } })()
+              : (raw || {});
+            code = parsed.code != null ? parsed.code
+              : (parsed.status != null ? parsed.status : null);
+            detail = parsed.message || parsed.error || '';
+            const classified = message.event === 'pusher:error'
+              ? classifyPusherError(code, detail, stage)
+              : { type: 'subscription-error', stage, fatal: true,
+                  code, message: sanitizePusherMessage(detail) };
+            if (classified.fatal) {
+              rejectQueued(new Error(
+                'Pusherへの接続情報を送れませんでした（' +
+                classified.type + '）'));
             }
+            report(classified);
           }
         });
         socket.addEventListener('error', () => {
-          if (!closed && onStatus) onStatus('error');
-        });
-        socket.addEventListener('close', () => {
-          if (!closed && onStatus) onStatus('closed');
-        });
-        this._sendRaw = (text) => {
-          if (subscribed && socket.readyState === WebSocket.OPEN) {
-            socket.send(text);
-          } else {
-            queued.push(text);
+          if (!closed) {
+            report({ type: 'socket-error', stage, fatal: true,
+              code: null, message: 'WebSocket error' });
           }
+        });
+        socket.addEventListener('close', (event) => {
+          clearInterval(heartbeat);
+          rejectQueued(new Error('Pusherとの接続が切れました'));
+          if (!closed) {
+            report({ type: 'closed', stage, fatal: true,
+              code: event.code || null,
+              message: sanitizePusherMessage(event.reason || ''),
+              wasClean: !!event.wasClean });
+          }
+        });
+        this._sendRaw = (text) => new Promise((resolve, reject) => {
+          if (closed) {
+            reject(new Error('Pusherとの接続が切れました'));
+            return;
+          }
+          const entry = { text, resolve, reject, timer: null };
+          entry.timer = setTimeout(() => {
+            const index = queued.indexOf(entry);
+            if (index >= 0) queued.splice(index, 1);
+            const error = new Error(
+              'Pusherへの送信が完了しませんでした（購読待ち）');
+            error.code = 'send-timeout';
+            reject(error);
+          }, SEND_QUEUE_TIMEOUT_MS);
+          queued.push(entry);
+          flush();
+        });
+        return () => {
+          closed = true;
+          clearInterval(heartbeat);
+          rejectQueued(new Error('Pusherとの接続が切れました'));
+          try { socket.close(); } catch (e) {}
         };
-        return () => { closed = true; try { socket.close(); } catch (e) {} };
       },
       async trigger(channel, dataString) {
         if (!this._sendRaw) throw new Error('Pusherに接続できていません');
-        this._sendRaw(JSON.stringify({
+        const bytes = new TextEncoder().encode(dataString).length;
+        if (bytes > MAX_CLIENT_EVENT_BYTES) {
+          const error = new Error(
+            '接続情報が大きすぎてPusherへ送れません（' + bytes + 'バイト）');
+          error.code = 'payload-too-large';
+          throw error;
+        }
+        await this._sendRaw(JSON.stringify({
           event: EVENT_NAME, channel, data: JSON.parse(dataString),
         }));
       },
@@ -1238,7 +1383,10 @@ window.MP_PUSHER_CONFIG = {
           if (msg && msg.channel === channel) onEvent(msg.data);
         };
         bc.addEventListener('message', handler);
-        if (onStatus) setTimeout(() => onStatus('subscribed'), 0);
+        if (onStatus) setTimeout(() => onStatus({
+          type: 'subscribed', stage: 'subscribed', fatal: false,
+          code: null, message: '',
+        }), 0);
         return () => bc.removeEventListener('message', handler);
       },
       async trigger(channel, dataString) {
@@ -1302,6 +1450,7 @@ window.MP_PUSHER_CONFIG = {
   window.MPPusherSignaling = {
     CODE_TTL_MS,
     MAX_JOIN_ATTEMPTS,
+    MAX_CLIENT_EVENT_BYTES,
     SECRET_PLACEHOLDER,
     CONFIG_INCOMPLETE_MESSAGE,
     isConfigComplete,
@@ -1314,6 +1463,7 @@ window.MP_PUSHER_CONFIG = {
     createClient,
     // Exposed for automated checks.
     _md5: md5,
+    _classifyPusherError: classifyPusherError,
   };
 })();
 
@@ -1588,6 +1738,8 @@ window.MP_PUSHER_CONFIG = {
     document.querySelectorAll('.join-digit-input'));
   const joinPusherButton = document.getElementById('join-pusher-button');
   const pusherJoinStatus = document.getElementById('pusher-join-status');
+  const pusherDiagnostic = document.getElementById('pusher-diagnostic');
+  let pusherSendCount = 0;
   const pusherConfigWarning =
     document.getElementById('pusher-config-warning');
   const pusherConfigComplete = !!(
@@ -1919,9 +2071,31 @@ window.MP_PUSHER_CONFIG = {
         '繰り返す場合は、ホストに伝えてください。';
     }
     if (/Pusher設定が未完了/.test(message)) return message;
+    if (e && e.code === 'payload-too-large') return message;
+    if (e && e.code === 'send-timeout') {
+      return 'Pusherへの接続が完了せず、参加申し込みを送れませんでした。' +
+        'ネットワークを確認して、もう一度参加してください。' +
+        '繰り返す場合は、下の診断表示をホストに伝えてください。';
+    }
     if (/参加手続きが中断/.test(message)) return message;
     return '接続できませんでした。コードが合っているか確認して、' +
       'もう一度入力してください。繰り返す場合は、ホストに伝えてください。';
+  }
+  // One-line diagnostic under the join status: enough to tell apart
+  // auth failure, never-connected, dropped-after-subscribing and
+  // payload problems from a screenshot, without raw English alone.
+  function showPusherDiagnostic(text) {
+    if (!pusherDiagnostic) return;
+    pusherDiagnostic.textContent = text ? '診断: ' + text : '';
+    pusherDiagnostic.hidden = !text;
+  }
+  function pusherDetailText(detail) {
+    if (!detail || typeof detail !== 'object') return String(detail || '');
+    const parts = ['種別=' + (detail.type || 'unknown'),
+      '段階=' + (detail.stage || 'unknown')];
+    if (detail.code != null) parts.push('コード=' + detail.code);
+    if (detail.message) parts.push(detail.message);
+    return parts.join(' / ');
   }
   function showJoinCodeHint(text) {
     if (!joinCodeHint) return;
@@ -1955,8 +2129,30 @@ window.MP_PUSHER_CONFIG = {
       pusherClient = await window.MPPusherSignaling.createClient({
         code,
         selfId: identity.ownerId,
-        onStatus: (status) => {
-          if (status === 'client-events-disabled') {
+        onStatus: (detail) => {
+          const type = detail && detail.type;
+          showPusherDiagnostic(pusherDetailText(detail) +
+            ' / 申し込み送信=' + pusherSendCount + '回');
+          if (type === 'subscribed') {
+            if (!acknowledged) {
+              pusherJoinStatus.textContent =
+                'Pusherに接続しました。ホストへ参加申し込みを' +
+                '送っています…';
+            }
+            return;
+          }
+          if (dataChannel && dataChannel.readyState === 'open') return;
+          if (type === 'auth-error' || type === 'subscription-error') {
+            pusherJoinStatus.textContent =
+              'Pusherの認証に失敗しました。参加者ページとホスト側の' +
+              'Pusher設定が食い違っている可能性があります。' +
+              'ページを再読み込みし、ホストから新しい招待リンクを' +
+              'もらって開き直してください。繰り返す場合は、下の' +
+              '診断表示をホストに伝えてください。';
+            setConnectStatus('未接続');
+            closePusherClient();
+            resetJoinCodeEntry();
+          } else if (type === 'client-events-disabled') {
             pusherJoinStatus.textContent =
               '接続情報を交換できませんでした。ホスト側のPusher設定' +
               '（クライアントイベントの有効化）が必要です。' +
@@ -1964,10 +2160,26 @@ window.MP_PUSHER_CONFIG = {
             setConnectStatus('未接続');
             closePusherClient();
             resetJoinCodeEntry();
-          } else if ((status === 'error' || status === 'closed') &&
-              !(dataChannel && dataChannel.readyState === 'open')) {
+          } else if (type === 'payload-too-large' ||
+              type === 'pusher-error') {
+            // Non-fatal: the socket stays usable. Keep waiting and
+            // leave the diagnostic line for the host to see.
+            if (!acknowledged) {
+              pusherJoinStatus.textContent =
+                'Pusherでエラーがありました。接続は続いているため、' +
+                'このまま少し待ってください。進まない場合は、下の' +
+                '診断表示をホストに伝えてください。';
+            }
+          } else if (detail && detail.fatal) {
             pusherJoinStatus.textContent =
-              'Pusherとの接続が切れました。ネットワークを確認して、もう一度参加してください。';
+              detail.stage === 'subscribed'
+                ? 'Pusherとの接続が切れました。ネットワークを確認して、' +
+                  'もう一度参加してください。繰り返す場合は、下の' +
+                  '診断表示をホストに伝えてください。'
+                : 'Pusherに接続できませんでした。ネットワークや' +
+                  'プロキシ、広告ブロックがWebSocketを止めていないか' +
+                  '確認して、もう一度参加してください。繰り返す' +
+                  '場合は、下の診断表示をホストに伝えてください。';
             setConnectStatus('未接続');
             closePusherClient();
             resetJoinCodeEntry();
@@ -1986,6 +2198,9 @@ window.MP_PUSHER_CONFIG = {
             resetJoinCodeEntry();
           } else if (payload.kind === 'offer') {
             acknowledged = true;
+            showPusherDiagnostic(
+              'ホスト応答=あり（接続情報受信） / 申し込み送信=' +
+              pusherSendCount + '回');
             stopPusherWaiting();
             if (pusherOfferAttemptId === attemptId) {
               // Same offer re-sent while the name gate is up: only a
@@ -2037,6 +2252,7 @@ window.MP_PUSHER_CONFIG = {
       resetJoinCodeEntry();
       return;
     }
+    pusherSendCount = 0;
     const sendRequest = () => {
       if (!pusherClient || acknowledged) return;
       pusherClient.send({
@@ -2047,8 +2263,28 @@ window.MP_PUSHER_CONFIG = {
         // an unconfirmed default is never sent as if it were settled.
         name: nameConfirmed ? identity.name : '',
         color: identity.color,
+      }).then(() => {
+        pusherSendCount++;
+        showPusherDiagnostic(
+          '参加申し込み送信=' + pusherSendCount + '回 / ' +
+          'ホスト応答=' + (acknowledged ? 'あり' : '待ち'));
+        if (!acknowledged && pusherClient) {
+          pusherJoinStatus.textContent =
+            '参加申し込みを送信しました（' + pusherSendCount +
+            '回目）。ホストの応答を待っています…';
+        }
       }).catch((e) => {
+        // A fatal socket error already put its own message up and
+        // closed the client; the queued send rejecting afterwards
+        // must not overwrite it with a generic one.
+        if (acknowledged || !pusherClient ||
+            pusherAttemptId !== attemptId) return;
         pusherJoinStatus.textContent = friendlyJoinError(e);
+        showPusherDiagnostic(pusherDetailText({
+          type: (e && e.code) || 'send-error',
+          stage: 'sending',
+          message: e && e.message,
+        }) + ' / 申し込み送信=' + pusherSendCount + '回');
       });
     };
     sendRequest();
@@ -3318,6 +3554,8 @@ window.MP_PUSHER_CONFIG = {
       canAnnotate: canAnnotate(),
       connectStatus: connectStatus.textContent,
       pusherJoinStatus: pusherJoinStatus.textContent,
+      pusherDiagnostic: pusherDiagnostic && !pusherDiagnostic.hidden
+        ? pusherDiagnostic.textContent : '',
       joinedVia,
       joinedCode,
       joinAcceptance,
