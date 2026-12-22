@@ -2799,20 +2799,30 @@ window.MP_PUSHER_CONFIG = {
     return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, n));
   }
 
-  // 100% means the host viewport's real CSS size. The captured image
-  // itself may be device-pixel scaled or resized for transport, so it
-  // is only the fallback when the host size is unknown.
+  // 100% means the captured area's real CSS size, measured from the
+  // actual bitmap (captureCssWidth/Height). That can differ from the
+  // host innerWidth/innerHeight by a classic scrollbar or rounding;
+  // using innerWidth then stretches the image to a slightly different
+  // aspect and shifts annotations away from the pointed place. The
+  // captured image itself may be resized for transport, so its
+  // natural size is only the fallback when the host size is unknown.
   function screenshotBaseSize() {
     const viewport = viewingPageId
       ? screenshotViewports.get(viewingPageId) : null;
-    const width = viewport && viewport.innerWidth > 0
-      ? viewport.innerWidth
-      : (img.naturalWidth || 1280);
-    let height = viewport && viewport.innerHeight > 0
-      ? viewport.innerHeight
-      : (img.naturalHeight || 800);
+    const width = viewport && viewport.captureCssWidth > 0
+      ? viewport.captureCssWidth
+      : viewport && viewport.innerWidth > 0
+        ? viewport.innerWidth
+        : (img.naturalWidth || 1280);
+    let height = viewport && viewport.captureCssHeight > 0
+      ? viewport.captureCssHeight
+      : viewport && viewport.innerHeight > 0
+        ? viewport.innerHeight
+        : (img.naturalHeight || 800);
     // Keep the image's aspect if only one host dimension is known.
     if (img.naturalWidth > 0 && img.naturalHeight > 0 &&
+        !(viewport && viewport.captureCssWidth > 0 &&
+          viewport.captureCssHeight > 0) &&
         !(viewport && viewport.innerWidth > 0 &&
           viewport.innerHeight > 0)) {
       height = width * img.naturalHeight / img.naturalWidth;
