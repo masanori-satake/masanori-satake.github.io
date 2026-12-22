@@ -2062,7 +2062,7 @@ window.MP_PUSHER_CONFIG = {
   const pages = new Map(); // pageId -> shared page info from the host
   const screenshots = new Map(); // pageId -> last screenshot dataUrl
   let currentPageId = null; // page the host is presenting
-  let hostDisplayStatus = 'none'; // 'presenting' | 'none'
+  let hostDisplayStatus = 'none'; // 'presenting' | 'unshared' | 'none'
   let viewingPageId = null; // page shown here (follows host unless pinned)
   let followMode = true;
   let selectedId = null; // own annotation selected for edit/delete
@@ -3580,6 +3580,12 @@ window.MP_PUSHER_CONFIG = {
     } else if (hostPageId) {
       viewerChips.appendChild(
         viewerChip('host', 'ホストは別タブ', '#ffb59d', true));
+    } else if (sharing && hostDisplayStatus === 'unshared') {
+      // The host moved inside the tab to a page that was never
+      // explicitly shared. That page is not sent to participants;
+      // say so instead of leaving the last page marked ホスト表示中.
+      viewerChips.appendChild(viewerChip(
+        'host', 'ホストは別ページ（未共有）', '#ffb59d', true));
     } else if (sharing) {
       // No shared tab is active in a focused, non-minimized window:
       // the host is looking elsewhere (another tab/app, or every
@@ -3616,7 +3622,7 @@ window.MP_PUSHER_CONFIG = {
     viewerPanel.dataset.hostHere =
       hostPageId && hostPageId === viewingPageId ? '1' : '';
     viewerPanel.dataset.hostDisplay = sharing
-      ? (hostPageId ? 'presenting' : 'none') : '';
+      ? (hostPageId ? 'presenting' : hostDisplayStatus) : '';
   }
 
   viewerToggleButton.addEventListener('click', () => {
@@ -3809,14 +3815,18 @@ window.MP_PUSHER_CONFIG = {
         ? 'ホストが表示しているタブに追従しています'
         : 'ホストが表示しているタブに追従します')
       : (sharing
-        ? 'ホストが共有タブを表示していないため、追従できません'
+        ? (hostDisplayStatus === 'unshared'
+          ? 'ホストは共有していないページを表示しているため、追従できません'
+          : 'ホストが共有タブを表示していないため、追従できません')
         : '共有が終了しているため、追従できません');
     followStatus.textContent = presenting
       ? ''
       : (sharing
-        ? (followMode
-          ? 'ホストが共有タブを表示していません。最後に見ていたタブに留まり、表示が戻ると追従を再開します。'
-          : 'ホストが共有タブを表示していません。表示が戻ると追従できます。')
+        ? (hostDisplayStatus === 'unshared'
+          ? 'ホストは同じタブの、共有していないページへ移動しました。そのページは送られていません。最後の共有ページに留まり、ホストが戻ると追従を再開します。'
+          : (followMode
+            ? 'ホストが共有タブを表示していません。最後に見ていたタブに留まり、表示が戻ると追従を再開します。'
+            : 'ホストが共有タブを表示していません。表示が戻ると追従できます。'))
         : '共有が終了しているため、追従できません。');
     followStatus.hidden = presenting;
     pageList.textContent = '';
@@ -3933,9 +3943,10 @@ window.MP_PUSHER_CONFIG = {
     if (page && page.navigatedAway && !page.tabClosed &&
         !page.shareStopped && sessionStatus === 'active') {
       commentsBanner.textContent =
-        'ホストは同じタブの別のページへ移動しました。注釈と最後の画面は' +
-        '残っていますが、新しい注釈はホストがこのページへ戻るまで' +
-        'できません。JSON保存とPNG保存はできます。';
+        'ホストは同じタブの別のページへ移動しました。移動先のページは' +
+        '共有されていないため送られていません。このページの注釈と' +
+        '最後の画面は残っていますが、新しい注釈はホストがこのページへ' +
+        '戻るまでできません。JSON保存とPNG保存はできます。';
     } else if (page && page.shareStopped && !page.tabClosed &&
         sessionStatus === 'active') {
       commentsBanner.textContent =
@@ -3976,7 +3987,9 @@ window.MP_PUSHER_CONFIG = {
           ? (effectiveHostPageId() ? '（ホストに追従中）' : '（追従待機中・最後に見ていたタブ）')
           : '（このページに固定）') +
         (!effectiveHostPageId()
-          ? '（ホストは共有タブを表示していません・最後の画面）'
+          ? (hostDisplayStatus === 'unshared'
+            ? '（ホストは別ページ（未共有）・最後の画面）'
+            : '（ホストは共有タブを表示していません・最後の画面）')
           : (lastPaused && viewingPageId === effectiveHostPageId()
             ? '（画面の取り込みは一時停止中）' : ''));
     } else {
