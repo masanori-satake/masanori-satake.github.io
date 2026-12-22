@@ -359,6 +359,11 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
   font-weight:600; line-height:1.7;
 }
 
+/* Folded after a normal connection: the summary line alone remains,
+   showing the connection status and reopening on click. */
+#connect-panel summary { padding:2px 0; }
+#connect-panel:not([open]) { padding-top:6px; padding-bottom:6px; }
+
 </style>
 </head>
 <body>
@@ -412,7 +417,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
     <span id="status-text">接続中…</span>
   </div>
 </header>
-<details id="connect-panel">
+<details id="connect-panel" open>
   <summary>ネットワーク接続（別PCから参加）: <span id="connect-status">未接続</span></summary>
   <div class="connect-body">
     <h3>Meeting Pointer 会議参加者ページ</h3>
@@ -1915,9 +1920,23 @@ window.MP_PUSHER_CONFIG = {
   let lastSignalKind = '';
   let lastAutoJoinCode = null; // code already auto-submitted once
 
+  // The connection panel stays open while unconnected, connecting, or
+  // in an error state, so the reason and the next step are visible.
+  // Once normally connected it folds away so the shared screen is the
+  // main thing on the page; the summary line still shows the status
+  // and can be clicked to reopen it by hand. Only transitions toggle
+  // it, so a manual reopen while connected is not immediately undone
+  // by a later status refresh. Disconnects and errors reopen it.
+  let connectPanelConnected = false;
   function setConnectStatus(text, connected) {
     connectStatus.textContent = text;
     connectStatus.classList.toggle('connected', !!connected);
+    if (connected && !connectPanelConnected) {
+      connectPanel.open = false;
+    } else if (!connected) {
+      connectPanel.open = true;
+    }
+    connectPanelConnected = !!connected;
   }
 
   function hasTransport() {
@@ -1983,6 +2002,26 @@ window.MP_PUSHER_CONFIG = {
       remoteLaserTrails = [];
       selectedId = null;
       updateDeleteButton();
+    }
+    // Ending, disconnecting, or leaving reopens the connection panel
+    // (through setConnectStatus) so the reason and next step are
+    // visible, even on the local route where the transport itself
+    // stays connected. Returning to active with a live transport
+    // folds it again.
+    if (status === 'ended' || status === 'disconnected' ||
+        status === 'lost' || status === 'left') {
+      if (connectPanelConnected) {
+        setConnectStatus(copy ? copy[0] : '未接続');
+      } else {
+        connectPanel.open = true;
+      }
+    } else if (status === 'active' && hasTransport() &&
+        !connectPanelConnected) {
+      setConnectStatus(localConnected
+        ? '同一Chrome内で接続中（別PCから入る場合は参加コードを使ってください）'
+        : (joinedVia === 'manual'
+          ? '接続中（接続コード手渡し方式・予備）'
+          : '接続中（Pusher方式）'), true);
     }
     updateStatus();
     draw();
