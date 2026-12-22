@@ -1672,6 +1672,10 @@ window.MP_PUSHER_CONFIG = {
   let sessionStatus = 'idle';
   let disconnectTimer = null;
   let laserPoints = []; // {x, y, t} relative coords, local trail
+  // Other participants' laser trails, relayed live. Screenshots no
+  // longer contain the host overlay, so this is how everyone sees
+  // everyone else's laser without a delayed baked-in copy.
+  let remoteLaserTrails = []; // {ownerId, pageId, color, points}
   let rafId = null;
 
   const stageWrap = document.getElementById('stage-wrap');
@@ -1975,6 +1979,7 @@ window.MP_PUSHER_CONFIG = {
       closeStickyEditor(false);
       drag = null;
       laserPoints = [];
+      remoteLaserTrails = [];
       selectedId = null;
       updateDeleteButton();
     }
@@ -3073,6 +3078,27 @@ window.MP_PUSHER_CONFIG = {
       selectedId = null;
       updateDeleteButton();
       draw();
+    } else if (msg.type === 'laser') {
+      if (!msg.ownerId || msg.ownerId === identity.ownerId) return;
+      const now = Date.now();
+      let trail = remoteLaserTrails.find(
+        (t) => t.ownerId === msg.ownerId && t.pageId === msg.pageId);
+      if (!trail) {
+        trail = {
+          ownerId: msg.ownerId, pageId: msg.pageId,
+          color: msg.color, points: [],
+        };
+        remoteLaserTrails.push(trail);
+      }
+      trail.color = msg.color || trail.color;
+      for (const p of msg.points || []) {
+        if (typeof p.x === 'number' && typeof p.y === 'number') {
+          // Arrival time, not the sender's clock, drives fading here.
+          trail.points.push({ x: p.x, y: p.y, t: now });
+        }
+      }
+      if (rafId == null) rafId = requestAnimationFrame(animateLaser);
+      draw();
     }
   }
 
@@ -3367,12 +3393,25 @@ window.MP_PUSHER_CONFIG = {
     laserPoints = laserPoints.filter((p) => now - p.t <= LASER_FADE_MS);
     const pxPoints = laserPoints.map((p) => ({ x: p.x * w, y: p.y * h, t: p.t }));
     window.MPShapes.drawLaser(ctx, pxPoints, currentColor, now, LASER_FADE_MS);
+    remoteLaserTrails = remoteLaserTrails.filter((trail) => {
+      trail.points = trail.points.filter((p) => now - p.t <= LASER_FADE_MS);
+      return trail.points.length > 0;
+    });
+    for (const trail of remoteLaserTrails) {
+      if (trail.pageId !== viewingPageId) continue;
+      const remotePx = trail.points.map(
+        (p) => ({ x: p.x * w, y: p.y * h, t: p.t }));
+      window.MPShapes.drawLaser(ctx, remotePx, trail.color, now, LASER_FADE_MS);
+    }
   }
 
   function animateLaser() {
     draw();
     const now = Date.now();
-    if (laserPoints.some((p) => now - p.t <= LASER_FADE_MS)) {
+    const alive = laserPoints.some((p) => now - p.t <= LASER_FADE_MS) ||
+      remoteLaserTrails.some((trail) =>
+        trail.points.some((p) => now - p.t <= LASER_FADE_MS));
+    if (alive) {
       rafId = requestAnimationFrame(animateLaser);
     } else {
       rafId = null;
