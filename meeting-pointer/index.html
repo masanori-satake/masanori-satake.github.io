@@ -349,6 +349,11 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
   margin: 4px 0; padding: 6px 10px; border-radius: 8px;
   background: #5f2120; color: #f9dedc; font-size: 13px; font-weight: bold;
 }
+.pusher-config-warning {
+  background:#93000a; color:#ffdad6; border:1px solid #ffb4ab;
+  border-radius:16px; padding:12px 14px; font-size:14px;
+  font-weight:600; line-height:1.7;
+}
 
 </style>
 </head>
@@ -417,6 +422,11 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
     現在の共有ページ・注釈・参加者名簿が同期されます。
     コードを入力するまでは、Pusherへ一切接続しません。
     Pusherを通るのは開始時の接続情報だけで、画面と注釈は直接やり取りします。</p>
+    <p id="pusher-config-warning" class="pusher-config-warning" hidden role="alert">
+      Pusher設定が未完了です。ホスト側で専用Pusherアプリのsecretを
+      入れて参加者ページを更新するまで、参加申し込みは開始できません。
+      ホストに伝えてください。
+    </p>
     <label>参加コード（6桁・半角数字）</label>
     <div id="join-code-inputs">
       <input type="text" pattern="[0-9]*" inputmode="numeric" maxlength="1" class="join-digit-input" aria-label="参加コード 1桁目" autocomplete="one-time-code" autocapitalize="off" spellcheck="false">
@@ -884,15 +894,19 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 
 </script>
 <script>
-// Meeting Pointer Prototype - Pusher app settings.
-// Trial only: reuses the same Pusher app as QuickLog-Solo so the
-// rendezvous can be tried without provisioning a new app. Channel names
-// are separated (meeting-pointer-*). Before any real distribution this
-// must be replaced with a dedicated Pusher app for Meeting Pointer.
+// Meeting Pointer Prototype - dedicated Pusher app settings.
+//
+// App name: meeting-pointer (cluster ap3, client events enabled).
+// The secret is intentionally left as a placeholder in this prepared
+// copy. Replace only the secret value below with the dedicated app's
+// secret on the local machine, then regenerate
+// participant-standalone.html and republish the participant page.
+// Until then, the host and participant pages show a configuration
+// warning and do not start Pusher acceptance or joining.
 window.MP_PUSHER_CONFIG = {
-  "appId": "2197774",
-  "key": "b37e8f721da97a073571",
-  "secret": "6a4440fc554e754fb274",
+  "appId": "2221820",
+  "key": "2b17d50193428423f3e8",
+  "secret": "c4f144864845651129c3",
   "cluster": "ap3"
 };
 
@@ -922,6 +936,19 @@ window.MP_PUSHER_CONFIG = {
   const MAX_JOIN_ATTEMPTS = 10; // distinct join requests per code
   const MAX_MESSAGE_AGE_MS = 10 * 60 * 1000;
   const MAX_FUTURE_SKEW_MS = 60 * 1000;
+  const SECRET_PLACEHOLDER = 'REPLACE_WITH_MEETING_POINTER_SECRET';
+  const CONFIG_INCOMPLETE_MESSAGE =
+    'Pusher設定が未完了です。専用Pusherアプリのsecretを' +
+    'pusher-config.jsへ入れてから、もう一度試してください。';
+
+  function isConfigComplete(config) {
+    const cfg = config || (typeof window !== 'undefined'
+      ? window.MP_PUSHER_CONFIG : null);
+    return !!(cfg && cfg.appId && cfg.key && cfg.cluster &&
+      typeof cfg.secret === 'string' && cfg.secret &&
+      cfg.secret !== SECRET_PLACEHOLDER &&
+      !/^REPLACE_WITH_/i.test(cfg.secret));
+  }
 
   // --- small helpers ------------------------------------------------------
   function bytesToBase64(bytes) {
@@ -958,8 +985,8 @@ window.MP_PUSHER_CONFIG = {
     return prefix + bytesToHex(arr);
   }
 
-  // Channel name derived from the code. Namespaced so this trial never
-  // collides with QuickLog-Solo channels on the shared Pusher app.
+  // Channel name derived from the code. Namespaced for Meeting Pointer
+  // on its dedicated Pusher app.
   async function channelForCode(code) {
     const data = new TextEncoder().encode('meeting-pointer-join:' + code);
     const digest = await crypto.subtle.digest('SHA-256', data);
@@ -1147,9 +1174,8 @@ window.MP_PUSHER_CONFIG = {
           if (message.event === 'pusher:connection_established') {
             let socketId = '';
             try { socketId = JSON.parse(message.data).socket_id; } catch (e) {}
-            // Private-channel auth, signed locally. The secret already
-            // ships in the participant page (prototype only; a dedicated
-            // Pusher app is required before distribution).
+            // Private-channel auth, signed locally with the dedicated
+            // Meeting Pointer app secret from pusher-config.js.
             const auth = config.key + ':' + await hmacSha256Hex(
               config.secret, socketId + ':' + channel);
             socket.send(JSON.stringify({
@@ -1227,8 +1253,8 @@ window.MP_PUSHER_CONFIG = {
       return broadcastMockTransport();
     }
     const config = window.MP_PUSHER_CONFIG;
-    if (!config || !config.appId || !config.key || !config.cluster) {
-      throw new Error('Pusher設定が不足しています');
+    if (!isConfigComplete(config)) {
+      throw new Error(CONFIG_INCOMPLETE_MESSAGE);
     }
     return pusherTransport(config);
   }
@@ -1276,6 +1302,9 @@ window.MP_PUSHER_CONFIG = {
   window.MPPusherSignaling = {
     CODE_TTL_MS,
     MAX_JOIN_ATTEMPTS,
+    SECRET_PLACEHOLDER,
+    CONFIG_INCOMPLETE_MESSAGE,
+    isConfigComplete,
     generateJoinCode,
     randomId,
     channelForCode,
@@ -1559,6 +1588,11 @@ window.MP_PUSHER_CONFIG = {
     document.querySelectorAll('.join-digit-input'));
   const joinPusherButton = document.getElementById('join-pusher-button');
   const pusherJoinStatus = document.getElementById('pusher-join-status');
+  const pusherConfigWarning =
+    document.getElementById('pusher-config-warning');
+  const pusherConfigComplete = !!(
+    window.MPPusherSignaling &&
+    window.MPPusherSignaling.isConfigComplete());
   const joinCodeHint = document.getElementById('join-code-hint');
   const rosterBar = document.getElementById('roster-bar');
   const rosterList = document.getElementById('roster-list');
@@ -1828,9 +1862,24 @@ window.MP_PUSHER_CONFIG = {
 
   function setPusherJoinBusy(busy) {
     pusherJoinBusy = busy;
-    joinPusherButton.disabled = busy;
-    joinCodeInputs.forEach((input) => { input.disabled = busy; });
+    const blocked = busy || !pusherConfigComplete;
+    joinPusherButton.disabled = blocked;
+    joinCodeInputs.forEach((input) => { input.disabled = blocked; });
   }
+
+  function applyPusherConfigState() {
+    if (pusherConfigWarning) {
+      pusherConfigWarning.hidden = pusherConfigComplete;
+    }
+    if (!pusherConfigComplete) {
+      connectPanel.open = true;
+      pusherJoinStatus.textContent =
+        window.MPPusherSignaling.CONFIG_INCOMPLETE_MESSAGE;
+      setConnectStatus('未接続（Pusher設定が未完了です）');
+    }
+    setPusherJoinBusy(pusherJoinBusy);
+  }
+  applyPusherConfigState();
 
   // Like QuickLog-Solo's PWA entry, a failed attempt clears the boxes
   // and returns focus to the first one, ready to type the code again.
@@ -1869,6 +1918,7 @@ window.MP_PUSHER_CONFIG = {
         'ネットワーク接続を確認して、もう一度コードを入力してください。' +
         '繰り返す場合は、ホストに伝えてください。';
     }
+    if (/Pusher設定が未完了/.test(message)) return message;
     if (/参加手続きが中断/.test(message)) return message;
     return '接続できませんでした。コードが合っているか確認して、' +
       'もう一度入力してください。繰り返す場合は、ホストに伝えてください。';
@@ -1884,6 +1934,10 @@ window.MP_PUSHER_CONFIG = {
 
   async function joinWithPusherCode() {
     if (pusherJoinBusy) return; // never submit twice
+    if (!pusherConfigComplete) {
+      applyPusherConfigState();
+      return;
+    }
     const code = joinCodeValue();
     if (!/^\d{6}$/.test(code)) {
       pusherJoinStatus.textContent = '参加コードは6桁の数字です。';
@@ -2022,6 +2076,10 @@ window.MP_PUSHER_CONFIG = {
   // does not fire again until the entry drops below six digits, so a
   // failure cannot loop; failures clear the boxes for a fresh entry.
   function maybeAutoJoin() {
+    if (!pusherConfigComplete) {
+      applyPusherConfigState();
+      return;
+    }
     const code = joinCodeValue();
     if (code.length < 6) {
       lastAutoJoinCode = null;
@@ -3417,9 +3475,10 @@ window.MP_PUSHER_CONFIG = {
         'ホストに新しい招待リンクをもらうか、コードを手で入力してください。');
       return;
     }
-    pusherJoinStatus.textContent =
-      '招待リンクの参加コードで接続しています…';
     fillJoinCodeBoxes(code);
+    pusherJoinStatus.textContent = pusherConfigComplete
+      ? '招待リンクの参加コードで接続しています…'
+      : window.MPPusherSignaling.CONFIG_INCOMPLETE_MESSAGE;
   })();
 })();
 
