@@ -715,16 +715,22 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
     const candidates = [];
     for (const line of sdp.split(/\r?\n/)) {
       // a=candidate:<foundation> <component> <transport> <priority>
-      //   <address> <port> typ <type> ...
+      //   <address> <port> typ <type> [extensions...]
+      // Keep the whole candidate (foundation, priority and extensions
+      // such as tcptype / network-cost), not just address/port/type:
+      // the earlier form rebuilt every priority in list order, which
+      // could promote an unreachable interface (VPN / virtual adapter
+      // / IPv6) above the working one. TCP candidates are kept too.
       const m = line.match(
-        /^a=candidate:\S+ (\d+) (\S+) \d+ (\S+) (\d+) typ (\S+)/);
+        /^a=candidate:(\S+) (\d+) (\S+) (\d+) (\S+) (\d+) typ (\S+)(.*)$/);
       if (!m) continue;
-      if (m[2].toLowerCase() !== 'udp') continue;
-      // [address, port, type] - component is always 1 for data channels.
-      candidates.push([m[3], Number(m[4]), m[5]]);
+      candidates.push([
+        m[1], Number(m[2]), m[3].toLowerCase(), Number(m[4]),
+        m[5], Number(m[6]), m[7], (m[8] || '').trim(),
+      ]);
     }
     return {
-      v: 1,
+      v: 2,
       t: desc.type === 'offer' ? 'o' : 'a',
       // Host's participant-name entry mode for offers: 'b' = blank
       // (must type), anything else = default name prefilled. Carried
@@ -760,10 +766,23 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
       'a=max-message-size:262144',
     ];
     (data.c || []).forEach((cand, i) => {
-      const [address, port, candType] = cand;
-      lines.push(
-        'a=candidate:' + (i + 1) + ' 1 udp ' + (2113937151 - i) + ' ' +
-        address + ' ' + port + ' typ ' + candType + ' generation 0');
+      if (cand.length >= 8) {
+        // v2: [foundation, component, transport, priority, address,
+        //      port, type, extensions]
+        const [foundation, component, transport, priority,
+          address, port, candType, extensions] = cand;
+        lines.push(
+          'a=candidate:' + foundation + ' ' + component + ' ' +
+          transport + ' ' + priority + ' ' + address + ' ' + port +
+          ' typ ' + candType +
+          (extensions ? ' ' + extensions : ' generation 0'));
+      } else {
+        // v1 codes already handed out: [address, port, type]
+        const [address, port, candType] = cand;
+        lines.push(
+          'a=candidate:' + (i + 1) + ' 1 udp ' + (2113937151 - i) + ' ' +
+          address + ' ' + port + ' typ ' + candType + ' generation 0');
+      }
     });
     lines.push('a=end-of-candidates', '');
     return { type, sdp: lines.join('\r\n') };
@@ -799,7 +818,15 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
   }
 
   async function encodeCode(desc, options) {
-    const json = JSON.stringify(minifyDescription(desc, options));
+    const data = minifyDescription(desc, options);
+    if (!data.c.length) {
+      // A code with no candidates can never connect and only shows
+      // as "接続中…" forever on both sides. Fail here instead.
+      throw new Error(
+        '接続候補を取得できませんでした。ネットワーク接続を確認して、' +
+        'もう一度試してください。');
+    }
+    const json = JSON.stringify(data);
     const packed = await gzip(new TextEncoder().encode(json));
     return PREFIX + bytesToBase64Url(packed);
   }
@@ -823,19 +850,78 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
   // Wait until ICE gathering finishes so the code carries all candidates
   // (there is no trickle channel to send them later).
   function waitIceComplete(pc, timeoutMs) {
-    if (pc.iceGatheringState === 'complete') return Promise.resolve();
+    if (pc.iceGatheringState === 'complete') return Promise.resolve(true);
     return new Promise((resolve) => {
-      const timer = setTimeout(done, timeoutMs || 4000);
-      function done() {
+      // Gathering can take a while on machines with many interfaces
+      // (VPN, virtual adapters). Giving up too early produced codes
+      // whose candidate list was still empty or missing the working
+      // interface, which then hung at "接続中…" on both sides.
+      const timer = setTimeout(() => done(false), timeoutMs || 10000);
+      function done(complete) {
         clearTimeout(timer);
         pc.removeEventListener('icegatheringstatechange', check);
-        resolve();
+        pc.removeEventListener('icecandidate', onCandidate);
+        resolve(complete);
       }
       function check() {
-        if (pc.iceGatheringState === 'complete') done();
+        if (pc.iceGatheringState === 'complete') done(true);
+      }
+      function onCandidate(e) {
+        if (!e.candidate) done(true); // end-of-candidates
       }
       pc.addEventListener('icegatheringstatechange', check);
+      pc.addEventListener('icecandidate', onCandidate);
     });
+  }
+
+  // --- connection diagnostics (no IP addresses) ---------------------------
+  function candidateSummary(sdp) {
+    const counts = new Map();
+    let total = 0;
+    for (const line of String(sdp || '').split(/\r?\n/)) {
+      const m = line.match(
+        /^a=candidate:\S+ \d+ (\S+) \d+ (\S+) \d+ typ (\S+)/);
+      if (!m) continue;
+      total++;
+      const address = m[2];
+      const kind = address.endsWith('.local') ? 'mDNS'
+        : address.includes(':') ? 'IPv6'
+        : /^\d+\.\d+\.\d+\.\d+$/.test(address) ? 'IPv4' : 'その他';
+      const key = kind + '/' + m[3] + '/' + m[1].toLowerCase();
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    if (!total) return '0件';
+    return total + '件（' +
+      Array.from(counts, ([k, n]) => k + ' ' + n).join('、') + '）';
+  }
+
+  async function connectionDiagnostic(pc) {
+    if (!pc) return '接続なし';
+    let pairText = '候補ペアなし';
+    try {
+      const stats = await pc.getStats();
+      let pairs = 0;
+      let selected = false;
+      let succeeded = 0;
+      stats.forEach((v) => {
+        if (v.type !== 'candidate-pair') return;
+        pairs++;
+        if (v.selected || v.nominated) selected = true;
+        if (v.state === 'succeeded') succeeded++;
+      });
+      pairText = pairs
+        ? '候補ペア' + pairs + '組（選択' +
+          (selected ? 'あり' : 'なし') + '、成功' + succeeded + '）'
+        : '候補ペアなし';
+    } catch (e) { /* stats unavailable */ }
+    return '接続状態=' + pc.connectionState +
+      ' / ICE=' + pc.iceConnectionState +
+      ' / 候補収集=' + pc.iceGatheringState +
+      ' / 自分の候補=' +
+      candidateSummary(pc.localDescription && pc.localDescription.sdp) +
+      ' / 相手の候補=' +
+      candidateSummary(pc.remoteDescription && pc.remoteDescription.sdp) +
+      ' / ' + pairText;
   }
 
   // --- chunked JSON over a data channel -------------------------------------
@@ -891,6 +977,8 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
     waitIceComplete,
     createSender,
     createReceiver,
+    candidateSummary,
+    connectionDiagnostic,
     // Exposed for automated checks.
     _minify: minifyDescription,
     _expand: expandDescription,
@@ -1438,7 +1526,12 @@ window.MP_PUSHER_CONFIG = {
         if (closed) throw new Error('signaling client is closed');
         const envelope = await encryptPayload(
           { ...payload, from: selfId }, code);
-        await transport.trigger(channel, JSON.stringify(envelope));
+        const text = JSON.stringify(envelope);
+        await transport.trigger(channel, text);
+        // Byte count for diagnostics: offer/answer envelopes are a
+        // few hundred bytes, far under the client-event limit, and
+        // showing the size rules payload-too-large in or out.
+        return new TextEncoder().encode(text).length;
       },
       close() {
         closed = true;
@@ -1481,6 +1574,11 @@ window.MP_PUSHER_CONFIG = {
     new URLSearchParams(location.search).get('disconnectGraceMs'));
   const DISCONNECT_GRACE_MS =
     graceParam >= 100 && graceParam < 30000 ? graceParam : 30000;
+  const connectTimeoutParam = Number(
+    new URLSearchParams(location.search).get('connectTimeoutMs'));
+  const CONNECT_TIMEOUT_MS =
+    connectTimeoutParam >= 100 && connectTimeoutParam < 25000
+      ? connectTimeoutParam : 25000;
   const IDENTITY_KEY = 'meeting-pointer-identity';
   // Participant zoom: 100% is the host viewport's real CSS size.
   // Enlarging is allowed, shrinking below 100% is not; a smaller
@@ -1763,6 +1861,12 @@ window.MP_PUSHER_CONFIG = {
   let pusherWaitTimer = null;
   let pusherJoinBusy = false; // join request / connection in progress
   let pusherOfferAttemptId = null; // attempt whose offer is being handled
+  let rtcConnectTimer = null;
+  let rtcDiagTimer = null;
+  let signalReceivedCount = 0;
+  let signalDecryptErrorCount = 0;
+  let signalFilteredCount = 0;
+  let lastSignalKind = '';
   let lastAutoJoinCode = null; // code already auto-submitted once
 
   function setConnectStatus(text, connected) {
@@ -1899,6 +2003,57 @@ window.MP_PUSHER_CONFIG = {
     }
   }
 
+  async function updateRtcDiagnostic(extra) {
+    if (!peerConnection) return;
+    try {
+      showPusherDiagnostic(
+        (extra ? extra + ' / ' : '') +
+        await window.MPWebRTC.connectionDiagnostic(peerConnection) +
+        ' / 受信信号=' + signalReceivedCount + '件' +
+        (lastSignalKind ? '（最終=' + lastSignalKind + '）' : '') +
+        ' / 復号失敗=' + signalDecryptErrorCount + '件' +
+        ' / 対象外=' + signalFilteredCount + '件');
+    } catch (e) { /* keep previous */ }
+  }
+  function clearRtcConnectWatch() {
+    if (rtcConnectTimer != null) {
+      clearTimeout(rtcConnectTimer);
+      rtcConnectTimer = null;
+    }
+    if (rtcDiagTimer != null) {
+      clearInterval(rtcDiagTimer);
+      rtcDiagTimer = null;
+    }
+  }
+  function startRtcConnectWatch(method) {
+    clearRtcConnectWatch();
+    updateRtcDiagnostic('応答送信済み');
+    rtcDiagTimer = setInterval(() => updateRtcDiagnostic(), 2000);
+    // Manual route: the host may take a while to paste the answer.
+    const timeoutMs = method === 'pusher' ? CONNECT_TIMEOUT_MS : 90000;
+    rtcConnectTimer = setTimeout(async () => {
+      rtcConnectTimer = null;
+      if (dataChannel && dataChannel.readyState === 'open') return;
+      await updateRtcDiagnostic('直接接続タイムアウト');
+      clearRtcConnectWatch();
+      const text =
+        '直接接続を確立できませんでした（接続情報の交換は完了し、' +
+        'ブラウザ同士の直接通信の段階で止まりました）。' +
+        '同じネットワークにつながっているか、VPNやファイアウォールが' +
+        '端末同士の通信を止めていないか確認して、ホストから新しい' +
+        '招待リンクをもらって入り直してください。' +
+        '下の診断表示をホストに伝えてください。';
+      pusherJoinStatus.textContent = text;
+      setConnectStatus('未接続（直接接続を確立できませんでした）');
+      if (peerConnection) {
+        try { peerConnection.close(); } catch (e) { /* closed */ }
+        peerConnection = null;
+      }
+      closePusherClient();
+      resetJoinCodeEntry();
+    }, timeoutMs);
+  }
+
   // Shared by both signaling routes: answer the host offer and wire the
   // data channel. Returns the answer code; the manual route shows it for
   // copy/paste, the Pusher route sends it back through Pusher.
@@ -1916,6 +2071,8 @@ window.MP_PUSHER_CONFIG = {
       });
       dataChannel.addEventListener('message', (ev) => receive(ev.data));
       dataChannel.addEventListener('open', () => {
+        clearRtcConnectWatch();
+        updateRtcDiagnostic('接続完了');
         clearDisconnectTimer();
         if (sessionStatus === 'disconnected' || sessionStatus === 'lost' ||
             sessionStatus === 'left') {
@@ -1933,6 +2090,7 @@ window.MP_PUSHER_CONFIG = {
         send({ type: 'hello', identity });
       });
       dataChannel.addEventListener('close', () => {
+        clearRtcConnectWatch();
         dataChannel = null;
         rtcSend = null;
         disconnectButton.disabled = true;
@@ -1948,11 +2106,28 @@ window.MP_PUSHER_CONFIG = {
       });
     });
     peerConnection.addEventListener('connectionstatechange', () => {
+      updateRtcDiagnostic();
       const st = peerConnection.connectionState;
       if (st === 'connecting') {
         setConnectStatus('接続中…');
       } else if (st === 'failed' || st === 'disconnected') {
-        if (st === 'failed') setPusherJoinBusy(false);
+        if (st === 'failed') {
+          clearRtcConnectWatch();
+          setPusherJoinBusy(false);
+          if (!intentionalRtcDisconnect && sessionStatus !== 'ended' &&
+              !(dataChannel && dataChannel.readyState === 'open')) {
+            pusherJoinStatus.textContent =
+              '直接接続を確立できませんでした。同じネットワークに' +
+              'つながっているか、VPNやファイアウォールが端末同士の' +
+              '通信を止めていないか確認して、ホストから新しい' +
+              '招待リンクをもらって入り直してください。' +
+              '下の診断表示をホストに伝えてください。';
+            setConnectStatus('未接続（直接接続を確立できませんでした）');
+            closePusherClient();
+            resetJoinCodeEntry();
+            return;
+          }
+        }
         if (!intentionalRtcDisconnect && sessionStatus !== 'ended') {
           setConnectStatus('切断されました。再接続を待っています。');
           if (sessionStatus === 'active' || sharing) markDisconnected();
@@ -1967,7 +2142,7 @@ window.MP_PUSHER_CONFIG = {
     await peerConnection.setRemoteDescription(offer);
     await peerConnection.setLocalDescription(
       await peerConnection.createAnswer());
-    await window.MPWebRTC.waitIceComplete(peerConnection);
+    await window.MPWebRTC.waitIceComplete(peerConnection, 10000);
     return window.MPWebRTC.encodeCode(peerConnection.localDescription);
   }
 
@@ -1989,6 +2164,7 @@ window.MP_PUSHER_CONFIG = {
       setConnectStatus('名前を確認してください（接続コード手渡し方式・予備）');
       await showNameGate(offer.nameEntryMode);
       answerCodeOutput.value = await answerOffer(offer, 'manual');
+      startRtcConnectWatch('manual');
       copyAnswerButton.disabled = false;
       setConnectStatus('コード待ち（返信コードをホストへ送り返してください）');
     } catch (e) {
@@ -2121,6 +2297,10 @@ window.MP_PUSHER_CONFIG = {
     setPusherJoinBusy(true);
     joinedCode = code;
     pusherAttemptId = window.MPPusherSignaling.randomId('a-');
+    signalReceivedCount = 0;
+    signalDecryptErrorCount = 0;
+    signalFilteredCount = 0;
+    lastSignalKind = '';
     pusherJoinStatus.textContent = 'ホストへ接続しています…';
     setConnectStatus('接続中…（Pusher方式）');
     const attemptId = pusherAttemptId;
@@ -2185,9 +2365,35 @@ window.MP_PUSHER_CONFIG = {
             resetJoinCodeEntry();
           }
         },
+        onDecryptError: () => {
+          // Never drop silently: a host offer that cannot be
+          // decrypted looks exactly like "no response" otherwise.
+          signalDecryptErrorCount++;
+          showPusherDiagnostic(
+            '参加申し込み送信=' + pusherSendCount + '回 / ' +
+            'ホスト応答=' + (acknowledged ? 'あり' : '待ち') +
+            ' / 受信信号=' + signalReceivedCount + '件' +
+            ' / 復号失敗=' + signalDecryptErrorCount + '件' +
+            ' / 対象外=' + signalFilteredCount + '件');
+        },
         onMessage: async (payload) => {
+          signalReceivedCount++;
+          lastSignalKind = String(payload && payload.kind || '不明');
           if (!payload || payload.to !== identity.ownerId ||
               payload.attemptId !== attemptId) {
+            signalFilteredCount++;
+            showPusherDiagnostic(
+              '参加申し込み送信=' + pusherSendCount + '回 / ' +
+              'ホスト応答=' + (acknowledged ? 'あり' : '待ち') +
+              ' / 受信信号=' + signalReceivedCount + '件' +
+              '（最終=' + lastSignalKind + '）' +
+              ' / 復号失敗=' + signalDecryptErrorCount + '件' +
+              ' / 対象外=' + signalFilteredCount + '件' +
+              '（宛先一致=' +
+              (payload && payload.to === identity.ownerId ? 'はい' : 'いいえ') +
+              '、試行一致=' +
+              (payload && payload.attemptId === attemptId ? 'はい' : 'いいえ') +
+              '）');
             return;
           }
           if (payload.kind === 'join-rejected') {
@@ -2197,11 +2403,10 @@ window.MP_PUSHER_CONFIG = {
             closePusherClient();
             resetJoinCodeEntry();
           } else if (payload.kind === 'offer') {
-            acknowledged = true;
             showPusherDiagnostic(
-              'ホスト応答=あり（接続情報受信） / 申し込み送信=' +
-              pusherSendCount + '回');
-            stopPusherWaiting();
+              'ホスト応答=受信（接続情報を確認中） / 申し込み送信=' +
+              pusherSendCount + '回 / 受信信号=' +
+              signalReceivedCount + '件');
             if (pusherOfferAttemptId === attemptId) {
               // Same offer re-sent while the name gate is up: only a
               // mode change matters, and only before typing.
@@ -2212,6 +2417,12 @@ window.MP_PUSHER_CONFIG = {
             setConnectStatus('接続中…（Pusher方式）');
             try {
               const offer = await window.MPWebRTC.decodeCode(payload.offerCode);
+              acknowledged = true;
+              stopPusherWaiting();
+              showPusherDiagnostic(
+                'ホスト応答=あり（接続情報受信） / 申し込み送信=' +
+                pusherSendCount + '回 / 受信信号=' +
+                signalReceivedCount + '件');
               // The host's name-entry mode rides with the offer.
               // Confirm the name before answering, so the connection
               // (and the host screen) only exists after that.
@@ -2226,17 +2437,39 @@ window.MP_PUSHER_CONFIG = {
               pusherJoinStatus.textContent =
                 'ホストと接続しています…（名前: ' + identity.name + '）';
               const answerCode = await answerOffer(offer, 'pusher');
-              await pusherClient.send({
+              const answerBytes = await pusherClient.send({
                 kind: 'answer',
                 participantId: identity.ownerId,
                 attemptId,
                 answerCode,
+                name: identity.name,
+                color: identity.color,
               });
+              pusherJoinStatus.textContent =
+                '応答を送信しました（' + answerBytes + 'バイト）。' +
+                '直接接続を確立しています…';
+              startRtcConnectWatch('pusher');
               // Signaling is done; Pusher is no longer needed. Keep the
               // client briefly so a lost answer can be re-sent by hand
               // only via a fresh join, then close it.
               setTimeout(() => closePusherClient(true), 5000);
             } catch (e) {
+              if (!acknowledged) {
+                // Offer arrived but could not be decoded/recognised.
+                // Keep re-sending the join request so the host sends
+                // the offer again, instead of dropping it silently.
+                pusherOfferAttemptId = null;
+                pusherJoinStatus.textContent =
+                  'ホストの応答を受け取りましたが、接続情報を読み取れませんでした。' +
+                  '応答の再送を待っています。進まない場合は、下の診断表示を' +
+                  'ホストに伝えてください。';
+                showPusherDiagnostic(
+                  'ホスト応答=受信したが復号失敗 / 申し込み送信=' +
+                  pusherSendCount + '回 / 受信信号=' +
+                  signalReceivedCount + '件 / 復号失敗=' +
+                  signalDecryptErrorCount + '件');
+                return;
+              }
               pusherJoinStatus.textContent = friendlyJoinError(e);
               setConnectStatus('未接続');
               closePusherClient();
@@ -2267,7 +2500,11 @@ window.MP_PUSHER_CONFIG = {
         pusherSendCount++;
         showPusherDiagnostic(
           '参加申し込み送信=' + pusherSendCount + '回 / ' +
-          'ホスト応答=' + (acknowledged ? 'あり' : '待ち'));
+          'ホスト応答=' + (acknowledged ? 'あり' : '待ち') +
+          ' / 受信信号=' + signalReceivedCount + '件' +
+          (lastSignalKind ? '（最終=' + lastSignalKind + '）' : '') +
+          ' / 復号失敗=' + signalDecryptErrorCount + '件' +
+          ' / 対象外=' + signalFilteredCount + '件');
         if (!acknowledged && pusherClient) {
           pusherJoinStatus.textContent =
             '参加申し込みを送信しました（' + pusherSendCount +
