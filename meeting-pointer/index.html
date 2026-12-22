@@ -345,6 +345,11 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 #placeholder,#hint { color:var(--md-on-surface-variant); }
 .connect-body textarea { border-radius:12px; background:var(--md-surface); color:var(--md-on-surface); border:1px solid var(--md-outline); }
 
+.join-code-hint {
+  margin: 4px 0; padding: 6px 10px; border-radius: 8px;
+  background: #5f2120; color: #f9dedc; font-size: 13px; font-weight: bold;
+}
+
 </style>
 </head>
 <body>
@@ -412,15 +417,16 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
     現在の共有ページ・注釈・参加者名簿が同期されます。
     コードを入力するまでは、Pusherへ一切接続しません。
     Pusherを通るのは開始時の接続情報だけで、画面と注釈は直接やり取りします。</p>
-    <label>参加コード（6桁）</label>
+    <label>参加コード（6桁・半角数字）</label>
     <div id="join-code-inputs">
-      <input type="text" pattern="[0-9]*" inputmode="numeric" maxlength="1" class="join-digit-input" aria-label="参加コード 1桁目" autocomplete="one-time-code">
-      <input type="text" pattern="[0-9]*" inputmode="numeric" maxlength="1" class="join-digit-input" aria-label="参加コード 2桁目" autocomplete="off">
-      <input type="text" pattern="[0-9]*" inputmode="numeric" maxlength="1" class="join-digit-input" aria-label="参加コード 3桁目" autocomplete="off">
-      <input type="text" pattern="[0-9]*" inputmode="numeric" maxlength="1" class="join-digit-input" aria-label="参加コード 4桁目" autocomplete="off">
-      <input type="text" pattern="[0-9]*" inputmode="numeric" maxlength="1" class="join-digit-input" aria-label="参加コード 5桁目" autocomplete="off">
-      <input type="text" pattern="[0-9]*" inputmode="numeric" maxlength="1" class="join-digit-input" aria-label="参加コード 6桁目" autocomplete="off">
+      <input type="text" pattern="[0-9]*" inputmode="numeric" maxlength="1" class="join-digit-input" aria-label="参加コード 1桁目" autocomplete="one-time-code" autocapitalize="off" spellcheck="false">
+      <input type="text" pattern="[0-9]*" inputmode="numeric" maxlength="1" class="join-digit-input" aria-label="参加コード 2桁目" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <input type="text" pattern="[0-9]*" inputmode="numeric" maxlength="1" class="join-digit-input" aria-label="参加コード 3桁目" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <input type="text" pattern="[0-9]*" inputmode="numeric" maxlength="1" class="join-digit-input" aria-label="参加コード 4桁目" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <input type="text" pattern="[0-9]*" inputmode="numeric" maxlength="1" class="join-digit-input" aria-label="参加コード 5桁目" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <input type="text" pattern="[0-9]*" inputmode="numeric" maxlength="1" class="join-digit-input" aria-label="参加コード 6桁目" autocomplete="off" autocapitalize="off" spellcheck="false">
     </div>
+    <p id="join-code-hint" class="join-code-hint" role="alert" hidden></p>
     <button id="join-pusher-button" class="filled">参加する</button>
     <p id="pusher-join-status"></p>
     <details id="manual-connect-panel">
@@ -911,7 +917,7 @@ window.MP_PUSHER_CONFIG = {
 (function () {
   'use strict';
 
-  const EVENT_NAME = 'mp-signal';
+  const EVENT_NAME = 'client-mp-signal';
   const CODE_TTL_MS = 10 * 60 * 1000; // join code lifetime: 10 minutes
   const MAX_JOIN_ATTEMPTS = 10; // distinct join requests per code
   const MAX_MESSAGE_AGE_MS = 10 * 60 * 1000;
@@ -957,7 +963,8 @@ window.MP_PUSHER_CONFIG = {
   async function channelForCode(code) {
     const data = new TextEncoder().encode('meeting-pointer-join:' + code);
     const digest = await crypto.subtle.digest('SHA-256', data);
-    return 'meeting-pointer-' + bytesToHex(new Uint8Array(digest)).slice(0, 32);
+    return 'private-meeting-pointer-' +
+      bytesToHex(new Uint8Array(digest)).slice(0, 32);
   }
 
   // --- encryption (code -> PBKDF2 -> AES-GCM) ------------------------------
@@ -1041,8 +1048,15 @@ window.MP_PUSHER_CONFIG = {
   }
 
   // --- Pusher transport ------------------------------------------------------
-  // Subscribe over WebSocket, trigger over the REST API (signed), exactly
-  // like QuickLog-Solo. No Pusher JS library is bundled.
+  // Subscribe and send over the WebSocket as client events on a private
+  // channel. The REST trigger API cannot be used from the public
+  // participant page: Pusher returns no CORS headers and answers the
+  // preflight with 404, so the browser blocks the fetch ("Failed to
+  // fetch", verified 2026-12-22). QuickLog-Solo only receives on its
+  // public page and sends from the extension, so it never hit this.
+  // Client events must be enabled in the Pusher app settings; when they
+  // are not, Pusher answers with an error we surface to the caller.
+  // No Pusher JS library is bundled.
   function md5(str) {
     const k = [
       0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a,
@@ -1120,13 +1134,31 @@ window.MP_PUSHER_CONFIG = {
           config.key + '?protocol=7&client=js&version=8.0.0';
         const socket = new WebSocket(wsUrl);
         let closed = false;
-        socket.addEventListener('message', (event) => {
+        let subscribed = false;
+        const queued = [];
+        const flush = () => {
+          while (queued.length && socket.readyState === WebSocket.OPEN) {
+            socket.send(queued.shift());
+          }
+        };
+        socket.addEventListener('message', async (event) => {
           let message;
           try { message = JSON.parse(event.data); } catch (e) { return; }
           if (message.event === 'pusher:connection_established') {
+            let socketId = '';
+            try { socketId = JSON.parse(message.data).socket_id; } catch (e) {}
+            // Private-channel auth, signed locally. The secret already
+            // ships in the participant page (prototype only; a dedicated
+            // Pusher app is required before distribution).
+            const auth = config.key + ':' + await hmacSha256Hex(
+              config.secret, socketId + ':' + channel);
             socket.send(JSON.stringify({
-              event: 'pusher:subscribe', data: { channel },
+              event: 'pusher:subscribe', data: { channel, auth },
             }));
+          } else if (message.event ===
+              'pusher_internal:subscription_succeeded') {
+            subscribed = true;
+            flush();
             if (onStatus) onStatus('subscribed');
           } else if (message.event === EVENT_NAME) {
             let data = message.data;
@@ -1135,7 +1167,13 @@ window.MP_PUSHER_CONFIG = {
             }
             onEvent(data);
           } else if (message.event === 'pusher:error') {
-            if (onStatus) onStatus('error');
+            let detail = '';
+            try { detail = JSON.parse(message.data).message || ''; } catch (e) {}
+            if (/client events/i.test(detail)) {
+              if (onStatus) onStatus('client-events-disabled');
+            } else if (onStatus) {
+              onStatus('error');
+            }
           }
         });
         socket.addEventListener('error', () => {
@@ -1144,34 +1182,20 @@ window.MP_PUSHER_CONFIG = {
         socket.addEventListener('close', () => {
           if (!closed && onStatus) onStatus('closed');
         });
+        this._sendRaw = (text) => {
+          if (subscribed && socket.readyState === WebSocket.OPEN) {
+            socket.send(text);
+          } else {
+            queued.push(text);
+          }
+        };
         return () => { closed = true; try { socket.close(); } catch (e) {} };
       },
       async trigger(channel, dataString) {
-        const path = '/apps/' + config.appId + '/events';
-        const body = JSON.stringify({
-          name: EVENT_NAME, channels: [channel], data: dataString,
-        });
-        const params = {
-          auth_key: config.key,
-          auth_timestamp: String(Math.floor(Date.now() / 1000)),
-          auth_version: '1.0',
-          body_md5: md5(body),
-        };
-        const query = Object.keys(params).sort()
-          .map((k) => k + '=' + encodeURIComponent(params[k])).join('&');
-        const signature = await hmacSha256Hex(
-          config.secret, 'POST\n' + path + '\n' + query);
-        const url = 'https://api-' + config.cluster + '.pusher.com' + path +
-          '?' + query + '&auth_signature=' + signature;
-        const response = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body,
-        });
-        if (!response.ok) {
-          throw new Error('Pusherへの送信に失敗しました（HTTP ' +
-            response.status + '）');
-        }
+        if (!this._sendRaw) throw new Error('Pusherに接続できていません');
+        this._sendRaw(JSON.stringify({
+          event: EVENT_NAME, channel, data: JSON.parse(dataString),
+        }));
       },
     };
   }
@@ -1535,6 +1559,7 @@ window.MP_PUSHER_CONFIG = {
     document.querySelectorAll('.join-digit-input'));
   const joinPusherButton = document.getElementById('join-pusher-button');
   const pusherJoinStatus = document.getElementById('pusher-join-status');
+  const joinCodeHint = document.getElementById('join-code-hint');
   const rosterBar = document.getElementById('roster-bar');
   const rosterList = document.getElementById('roster-list');
   const presenceNotice = document.getElementById('presence-notice');
@@ -1829,10 +1854,33 @@ window.MP_PUSHER_CONFIG = {
   }
 
   const JOIN_REJECT_TEXT = {
-    expired: '参加コードの期限が切れています。ホストに新しいコードを出してもらってください。',
+    expired: 'この招待リンク／参加コードの期限が切れています。' +
+      'ホストに新しい招待リンクをもらってください。',
     attempts: '参加の試行回数が上限に達しました。ホストにコードを再発行してもらってください。',
     closed: 'ホストが受付を閉じました。受付が開いたら、コードを入力し直してください。',
   };
+
+  // Raw browser errors ("Failed to fetch") tell the participant
+  // nothing. Translate the known shapes into a next action.
+  function friendlyJoinError(e) {
+    const message = String(e && e.message || e || '');
+    if (/failed to fetch|networkerror|load failed/i.test(message)) {
+      return 'ホストへ接続情報を送れませんでした。' +
+        'ネットワーク接続を確認して、もう一度コードを入力してください。' +
+        '繰り返す場合は、ホストに伝えてください。';
+    }
+    if (/参加手続きが中断/.test(message)) return message;
+    return '接続できませんでした。コードが合っているか確認して、' +
+      'もう一度入力してください。繰り返す場合は、ホストに伝えてください。';
+  }
+  function showJoinCodeHint(text) {
+    if (!joinCodeHint) return;
+    joinCodeHint.textContent = text;
+    joinCodeHint.hidden = !text;
+  }
+  const IME_HINT =
+    '日本語入力がONになっています。日本語入力をOFFにして、' +
+    '半角数字で入力してください。';
 
   async function joinWithPusherCode() {
     if (pusherJoinBusy) return; // never submit twice
@@ -1854,7 +1902,15 @@ window.MP_PUSHER_CONFIG = {
         code,
         selfId: identity.ownerId,
         onStatus: (status) => {
-          if ((status === 'error' || status === 'closed') &&
+          if (status === 'client-events-disabled') {
+            pusherJoinStatus.textContent =
+              '接続情報を交換できませんでした。ホスト側のPusher設定' +
+              '（クライアントイベントの有効化）が必要です。' +
+              'ホストに伝えてください。';
+            setConnectStatus('未接続');
+            closePusherClient();
+            resetJoinCodeEntry();
+          } else if ((status === 'error' || status === 'closed') &&
               !(dataChannel && dataChannel.readyState === 'open')) {
             pusherJoinStatus.textContent =
               'Pusherとの接続が切れました。ネットワークを確認して、もう一度参加してください。';
@@ -1912,8 +1968,7 @@ window.MP_PUSHER_CONFIG = {
               // only via a fresh join, then close it.
               setTimeout(() => closePusherClient(true), 5000);
             } catch (e) {
-              pusherJoinStatus.textContent =
-                '接続できませんでした: ' + (e && e.message || e);
+              pusherJoinStatus.textContent = friendlyJoinError(e);
               setConnectStatus('未接続');
               closePusherClient();
               resetJoinCodeEntry();
@@ -1922,8 +1977,7 @@ window.MP_PUSHER_CONFIG = {
         },
       });
     } catch (e) {
-      pusherJoinStatus.textContent =
-        'Pusherに接続できませんでした: ' + (e && e.message || e);
+      pusherJoinStatus.textContent = friendlyJoinError(e);
       setConnectStatus('未接続');
       setPusherJoinBusy(false);
       resetJoinCodeEntry();
@@ -1940,8 +1994,7 @@ window.MP_PUSHER_CONFIG = {
         name: nameConfirmed ? identity.name : '',
         color: identity.color,
       }).catch((e) => {
-        pusherJoinStatus.textContent =
-          '参加の申し込みを送れませんでした: ' + (e && e.message || e);
+        pusherJoinStatus.textContent = friendlyJoinError(e);
       });
     };
     sendRequest();
@@ -1951,8 +2004,9 @@ window.MP_PUSHER_CONFIG = {
     pusherWaitTimer = setTimeout(() => {
       if (!acknowledged) {
         pusherJoinStatus.textContent =
-          'ホストから応答がありません。コードが合っているか、' +
-          'ホストが受付を開いているかを確認してください。';
+          'ホストから応答がありません。招待リンクの期限（10分）が' +
+          '切れていないか、ホストが受付を開いているかを確認してください。' +
+          '期限切れの場合は、ホストに新しい招待リンクをもらってください。';
         setConnectStatus('未接続');
         closePusherClient();
         resetJoinCodeEntry();
@@ -1993,8 +2047,34 @@ window.MP_PUSHER_CONFIG = {
 
   joinPusherButton.addEventListener('click', joinWithPusherCode);
   joinCodeInputs.forEach((input, idx) => {
-    input.addEventListener('input', () => {
-      const raw = input.value.replace(/\D/g, '');
+    input.addEventListener('compositionstart', () => {
+      showJoinCodeHint(IME_HINT);
+    });
+    input.addEventListener('compositionend', () => {
+      // Whatever was composed is not a half-width digit.
+      input.value = input.value.replace(/\D/g, '').slice(-1);
+      showJoinCodeHint(IME_HINT);
+    });
+    input.addEventListener('input', (e) => {
+      if (e.isComposing) {
+        showJoinCodeHint(IME_HINT);
+        return;
+      }
+      const original = input.value;
+      // Full-width digits are converted, with a notice, instead of
+      // silently vanishing.
+      const halfWidth = original.replace(/[０-９]/g,
+        (ch) => String(ch.charCodeAt(0) - 0xFF10));
+      if (/[^0-9\s-]/.test(halfWidth)) {
+        showJoinCodeHint(IME_HINT);
+      } else if (halfWidth !== original) {
+        showJoinCodeHint(
+          '全角数字を半角に直しました。次からは半角数字で' +
+          '入力してください。');
+      } else if (halfWidth) {
+        showJoinCodeHint('');
+      }
+      const raw = halfWidth.replace(/\D/g, '');
       if (raw.length > 1) {
         fillJoinCodeBoxes(raw.slice(0, 6));
         return;
@@ -2007,6 +2087,10 @@ window.MP_PUSHER_CONFIG = {
       maybeAutoJoin();
     });
     input.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.key === 'Process' || e.keyCode === 229) {
+        showJoinCodeHint(IME_HINT);
+        return;
+      }
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         e.preventDefault();
       } else if (e.key === 'ArrowLeft' && idx > 0) {
@@ -2028,8 +2112,16 @@ window.MP_PUSHER_CONFIG = {
       e.preventDefault();
       const text = (e.clipboardData || window.clipboardData) &&
         (e.clipboardData || window.clipboardData).getData('text') || '';
-      const digits = text.replace(/\D/g, '').slice(0, 6);
-      if (!digits) return;
+      const digits = text.replace(/[０-９]/g,
+        (ch) => String(ch.charCodeAt(0) - 0xFF10))
+        .replace(/\D/g, '').slice(0, 6);
+      if (!digits) {
+        showJoinCodeHint(
+          '貼り付けた内容に数字がありませんでした。' +
+          '6桁の参加コードを貼り付けてください。');
+        return;
+      }
+      showJoinCodeHint('');
       fillJoinCodeBoxes(digits);
     });
     input.addEventListener('focus', () => { input.select(); });
@@ -2037,12 +2129,22 @@ window.MP_PUSHER_CONFIG = {
 
   makeAnswerButton.addEventListener('click', joinWithInviteCode);
   copyAnswerButton.addEventListener('click', async () => {
-    answerCodeOutput.select();
+    let ok = false;
     try {
       await navigator.clipboard.writeText(answerCodeOutput.value);
-      showCopyToast('返信コードをコピーしました。ホストへ送り返してください。');
+      ok = true;
     } catch (e) {
-      document.execCommand('copy');
+      answerCodeOutput.focus();
+      answerCodeOutput.select();
+      try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
+    }
+    showCopyToast(ok
+      ? '返信コードをコピーしました。ホストへ送り返してください。'
+      : 'コピーできませんでした。選択した返信コードを' +
+        'Ctrl+Cでコピーして、ホストへ送り返してください。');
+    if (!ok) {
+      answerCodeOutput.focus();
+      answerCodeOutput.select();
     }
   });
   disconnectButton.addEventListener('click', () => {
@@ -3107,10 +3209,13 @@ window.MP_PUSHER_CONFIG = {
   }
 
   async function copyText(text) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(text);
-      return;
-    }
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        return;
+      }
+      throw new Error('clipboard unavailable');
+    } catch (e) { /* fall through to the textarea copy below */ }
     const ta = document.createElement('textarea');
     ta.value = text;
     ta.style.position = 'fixed';
@@ -3292,6 +3397,30 @@ window.MP_PUSHER_CONFIG = {
 
   connect();
   layoutStage();
+
+  // Invite link: ?code=123456 fills the boxes and starts the join, so
+  // the participant only clicks the link. The code stays visible in
+  // the boxes, manual entry still works, and the name gate still
+  // appears before the host screen. The code lives 10 minutes, so a
+  // link left in chat history is useless after that.
+  (function joinFromQueryCode() {
+    let code = '';
+    try {
+      code = new URLSearchParams(location.search).get('code') || '';
+    } catch (e) { /* no query */ }
+    code = code.replace(/\D/g, '');
+    if (!code) return;
+    connectPanel.open = true;
+    if (code.length !== 6) {
+      showJoinCodeHint(
+        '招待リンクのコードが6桁ではありません。' +
+        'ホストに新しい招待リンクをもらうか、コードを手で入力してください。');
+      return;
+    }
+    pusherJoinStatus.textContent =
+      '招待リンクの参加コードで接続しています…';
+    fillJoinCodeBoxes(code);
+  })();
 })();
 
 </script>
