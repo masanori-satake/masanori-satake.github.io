@@ -9,6 +9,8 @@
 <title>Ghost-Band 会議参加者ページ - 参加コード入力</title>
 <meta name="description" content="Ghost-Bandの会議参加者ページです。ホストから受け取った6桁の参加コードを入力すると、共有画面に参加できます。">
 <style>
+/* hidden must always hide, even for buttons whose display is set below. */
+[hidden] { display: none !important; }
 * { box-sizing: border-box; }
 body {
   margin: 0;
@@ -572,9 +574,12 @@ button { min-height: 44px; padding: 8px 14px; }
       画面と注釈は、ホストと直接やり取りします。</p>
     </details>
     <p id="pusher-config-warning" class="pusher-config-warning" hidden role="alert">
-      Pusher設定が未完了です。ホスト側で専用Pusherアプリのsecretを
-      入れて参加者ページを更新するまで、参加申し込みは開始できません。
-      ホストに伝えてください。
+      この参加ページでは、まだ参加できません。
+      ホストから送られた招待リンクを開き直してください。
+      <a id="pusher-config-rescue-link"
+        href="https://masanori-satake.github.io/meeting-pointer/"
+        target="_blank" rel="noopener">招待リンクのページを開く</a>
+      それでも同じ表示の場合は、ホストに伝えてください。
     </p>
     <label>参加コード（6桁・半角数字）</label>
     <div id="join-code-row">
@@ -1815,16 +1820,19 @@ window.MP_PUSHER_CONFIG = {
   const MAX_JOIN_ATTEMPTS = 10; // distinct join requests per code
   const MAX_MESSAGE_AGE_MS = 10 * 60 * 1000;
   const MAX_FUTURE_SKEW_MS = 60 * 1000;
-  const SECRET_PLACEHOLDER = 'c4f144864845651129c3';
+  const SECRET_PLACEHOLDER = 'REPLACE_WITH_MEETING_POINTER_SECRET';
   // Pusher rejects client-event data over 10240 bytes with a
   // non-fatal pusher:error (verified against the real service
   // 2026-12-22). Our envelopes are a few hundred bytes, so this is
   // a guard, not a normal path.
   const MAX_CLIENT_EVENT_BYTES = 10240;
   const SEND_QUEUE_TIMEOUT_MS = 15000;
+  // Participant-facing: no internal service or file names. The host
+  // page carries the detailed setup guidance for the host.
   const CONFIG_INCOMPLETE_MESSAGE =
-    'Pusher設定が未完了です。専用Pusherアプリのsecretを' +
-    'pusher-config.jsへ入れてから、もう一度試してください。';
+    'この参加ページでは、まだ参加できません。' +
+    'ホストから送られた招待リンクを開き直してください。' +
+    'それでも同じ表示の場合は、ホストに伝えてください。';
 
   // Non-secret fingerprint of the Pusher settings, for the on-screen
   // diagnostic: app id, the head of the (public) key, cluster, and
@@ -1845,6 +1853,23 @@ window.MP_PUSHER_CONFIG = {
       ' key=' + String(cfg.key || '?').slice(0, 6) + '…' +
       ' cluster=' + (cfg.cluster || '?') +
       ' ch=' + channelHead;
+  }
+
+  // The bundled standalone file carries placeholder settings; when the
+  // host downloads it for a participant, swap in the host's current
+  // settings so the handed-over file can actually join. Returns the
+  // html unchanged when the settings are incomplete.
+  function injectConfigIntoStandalone(html, config) {
+    const cfg = config || (typeof window !== 'undefined'
+      ? window.MP_PUSHER_CONFIG : null);
+    if (!isConfigComplete(cfg)) return html;
+    const block = 'window.MP_PUSHER_CONFIG = ' +
+      JSON.stringify({
+        appId: cfg.appId, key: cfg.key,
+        secret: cfg.secret, cluster: cfg.cluster,
+      }, null, 2) + ';';
+    return String(html).replace(
+      /window\.MP_PUSHER_CONFIG = \{[^}]*\};/, () => block);
   }
 
   function isConfigComplete(config) {
@@ -2358,6 +2383,7 @@ window.MP_PUSHER_CONFIG = {
     MAX_CLIENT_EVENT_BYTES,
     SECRET_PLACEHOLDER,
     CONFIG_INCOMPLETE_MESSAGE,
+    injectConfigIntoStandalone,
     isConfigComplete,
     configFingerprint,
     generateJoinCode,
@@ -3164,10 +3190,18 @@ window.MP_PUSHER_CONFIG = {
       pusherConfigWarning.hidden = pusherConfigComplete;
     }
     if (!pusherConfigComplete) {
+      const rescue = document.getElementById('pusher-config-rescue-link');
+      if (rescue) {
+        const code = joinCodeValue();
+        rescue.href = 'https://masanori-satake.github.io/meeting-pointer/' +
+          (/^\d{6}$/.test(code) ? '?code=' + code : '');
+      }
+    }
+    if (!pusherConfigComplete) {
       connectPanel.open = true;
       pusherJoinStatus.textContent =
         window.MPPusherSignaling.CONFIG_INCOMPLETE_MESSAGE;
-      setConnectStatus('未接続（Pusher設定が未完了です）');
+      setConnectStatus('未接続（この参加ページでは参加できません）');
     }
     setPusherJoinBusy(pusherJoinBusy);
   }
@@ -3210,7 +3244,7 @@ window.MP_PUSHER_CONFIG = {
         'ネットワーク接続を確認して、もう一度コードを入力してください。' +
         '繰り返す場合は、ホストに伝えてください。';
     }
-    if (/Pusher設定が未完了/.test(message)) return message;
+    if (/この参加ページでは、まだ参加できません/.test(message)) return message;
     if (e && e.code === 'payload-too-large') return message;
     if (e && e.code === 'send-timeout') {
       return 'Pusherへの接続が完了せず、参加申し込みを送れませんでした。' +
