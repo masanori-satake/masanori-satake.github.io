@@ -926,10 +926,15 @@ button {
     const options = opts || {};
     const color = obj.color || '#e53935';
     ctx.save();
-    // Resolved annotations stay visible but fade back; carried-over
-    // ones (restored from last meeting's archive) get a dashed frame
-    // and a 前回 tag so nobody mistakes them for today's pointing.
-    if (obj.resolved) ctx.globalAlpha = 0.35;
+    // Resolved annotations stay visible but fade back and carry a
+    // 解決済み tag; carried-over ones (restored from an earlier
+    // meeting's archive) get a dashed frame and a 前回以前 tag so
+    // nobody mistakes them for today's pointing. Every alpha below
+    // is multiplied by baseAlpha: resetting globalAlpha to 1 in a
+    // shape branch would silently undo the resolved fade (the bug
+    // reported 2026-12-23, where only sticky notes looked faded).
+    const baseAlpha = obj.resolved ? 0.35 : 1;
+    ctx.globalAlpha = baseAlpha;
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
     ctx.lineWidth = Math.max(2, Math.min(rect.w, rect.h) * 0.06);
@@ -938,28 +943,28 @@ button {
     if (obj.type === 'sticky') {
       drawSticky(ctx, obj, rect);
     } else if (obj.type === 'rect') {
-      ctx.globalAlpha = 0.12;
+      ctx.globalAlpha = 0.12 * baseAlpha;
       ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = baseAlpha;
       ctx.strokeRect(rect.x, rect.y, rect.w, rect.h);
     } else if (obj.type === 'ellipse') {
       ctx.beginPath();
       ctx.ellipse(rect.x + rect.w / 2, rect.y + rect.h / 2,
         Math.abs(rect.w / 2), Math.abs(rect.h / 2), 0, 0, Math.PI * 2);
-      ctx.globalAlpha = 0.12;
+      ctx.globalAlpha = 0.12 * baseAlpha;
       ctx.fill();
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = baseAlpha;
       ctx.stroke();
     } else if (obj.type === 'marker') {
-      ctx.globalAlpha = 0.35;
+      ctx.globalAlpha = 0.35 * baseAlpha;
       ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = baseAlpha;
     } else if (obj.type === 'star') {
       const r = Math.max(rect.w, rect.h) / 2;
       starPath(ctx, rect.x + rect.w / 2, rect.y + rect.h / 2, r, r * 0.45);
-      ctx.globalAlpha = 0.85;
+      ctx.globalAlpha = 0.85 * baseAlpha;
       ctx.fill();
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = baseAlpha;
       ctx.stroke();
     } else if (obj.type === 'triangle') {
       ctx.beginPath();
@@ -967,9 +972,9 @@ button {
       ctx.lineTo(rect.x + rect.w, rect.y + rect.h);
       ctx.lineTo(rect.x, rect.y + rect.h);
       ctx.closePath();
-      ctx.globalAlpha = 0.25;
+      ctx.globalAlpha = 0.25 * baseAlpha;
       ctx.fill();
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = baseAlpha;
       ctx.stroke();
     }
 
@@ -980,6 +985,7 @@ button {
       // else's annotation gets a grey frame and no handles: it can be
       // inspected, never moved, resized, or deleted.
       ctx.save();
+      ctx.globalAlpha = 1;
       const own = !!options.selected;
       ctx.strokeStyle = own ? '#111' : '#757575';
       ctx.lineWidth = own ? 1.5 : 1;
@@ -1014,12 +1020,29 @@ button {
       ctx.strokeRect(rect.x - 3, rect.y - 3, rect.w + 6, rect.h + 6);
       ctx.setLineDash([]);
       ctx.font = 'bold 11px sans-serif';
-      const tag = '前回';
+      const tag = '前回以前';
       const tw = ctx.measureText(tag).width;
       ctx.fillStyle = color;
       ctx.fillRect(rect.x + rect.w - tw - 8, rect.y - 17, tw + 8, 15);
       ctx.fillStyle = '#fff';
       ctx.fillText(tag, rect.x + rect.w - tw - 4, rect.y - 5);
+      ctx.restore();
+    }
+
+    if (obj.resolved) {
+      // A grey tag under the annotation, kept at full opacity so the
+      // state reads at a glance even though the shape itself fades.
+      ctx.save();
+      ctx.globalAlpha = 0.92;
+      ctx.font = 'bold 11px sans-serif';
+      const tag = '解決済み';
+      const tw = ctx.measureText(tag).width;
+      const tx = rect.x;
+      const ty = rect.y + rect.h + 3;
+      ctx.fillStyle = '#616161';
+      ctx.fillRect(tx, ty, tw + 8, 15);
+      ctx.fillStyle = '#fff';
+      ctx.fillText(tag, tx + 4, ty + 11);
       ctx.restore();
     }
 
@@ -1030,10 +1053,10 @@ button {
       const tw = ctx.measureText(label).width;
       const lx = rect.x;
       const ly = Math.max(0, rect.y - 18);
-      ctx.globalAlpha = 0.9;
+      ctx.globalAlpha = 0.9 * baseAlpha;
       ctx.fillStyle = color;
       ctx.fillRect(lx, ly, tw + 8, 16);
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = baseAlpha;
       ctx.fillStyle = '#fff';
       ctx.fillText(label, lx + 4, ly + 12);
     }
@@ -1135,9 +1158,13 @@ button {
     const stamp = d.getFullYear() + pad(d.getMonth() + 1) +
       pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes());
     const first = (archive.pages || []).find((p) => p.title);
-    const title = first
-      ? '-' + String(first.title).replace(/[\\/:*?"<>|]/g, '').slice(0, 30)
+    // ASCII-only slug: some download paths drop the whole name
+    // (extension included) when it carries non-ASCII title text.
+    const slug = first
+      ? String(first.title).replace(/[^A-Za-z0-9 _-]/g, '')
+          .trim().replace(/\s+/g, '-').slice(0, 30)
       : '';
+    const title = slug ? '-' + slug : '';
     return 'ghost-band-' + stamp + title + '.' + ext;
   }
 
@@ -1191,12 +1218,22 @@ button {
       shape = '<rect x="' + x + '" y="' + y + '" width="' + w +
         '" height="' + h + '" fill-opacity="0.12"' + common + '/>';
     }
+    const resolvedTag = obj.resolved
+      ? '<text x="' + x + '" y="' + (y + h + 24) +
+        '" font-size="24" font-weight="bold" fill="#616161">' +
+        '解決済み</text>'
+      : '';
+    const carriedTag = obj.carriedOver
+      ? '<text x="' + (x + w) + '" y="' + Math.max(14, y - 6) +
+        '" font-size="24" font-weight="bold" text-anchor="end" fill="' +
+        color + '">前回以前</text>'
+      : '';
     const label = obj.ownerName
       ? '<text x="' + x + '" y="' + Math.max(14, y - 6) +
         '" font-size="26" fill="' + color + '"' + opacity + '>' +
         escapeHtml(obj.ownerName) + '</text>'
       : '';
-    return shape + label;
+    return shape + label + resolvedTag + carriedTag;
   }
 
   const PRESENCE_LABELS = {
@@ -1242,7 +1279,7 @@ button {
           ? '解決済み（' + escapeHtml(obj.resolvedBy || '') + ' ' +
             escapeHtml(timeText(obj.resolvedAt)) + '）'
           : '未解決') +
-        (obj.carriedOver ? '・前回から引き継ぎ' : '') +
+        (obj.carriedOver ? '・前回以前から引き継ぎ' : '') +
         '</td></tr>').join('\n');
       return '<section><h2>' + (index + 1) + '. ' +
         escapeHtml(page.title || page.url || '') + '</h2>' +
@@ -1341,7 +1378,7 @@ button {
           (obj.ownerName || '名前未定') + '・' +
           (TYPE_LABELS[obj.type] || obj.type) + '・' + state +
           '・' + timeText(obj.createdAt) +
-          (obj.carriedOver ? '・前回から引き継ぎ' : ''));
+          (obj.carriedOver ? '・前回以前から引き継ぎ' : ''));
         if (obj.text) {
           for (const textLine of String(obj.text).split('\n')) {
             lines.push('  > ' + textLine);
