@@ -2815,12 +2815,20 @@ window.MP_PUSHER_CONFIG = {
   // normal end must not turn that end into an abnormal disconnect.
   function setSessionStatus(status, detail) {
     sessionStatus = status;
+    // The toolbar button follows the session state: 退出する
+    // while the meeting is live, 閉じる once it has ended, so a
+    // finished meeting never still offers to leave it
+    // (real device 2026-12-23).
+    if (typeof disconnectButton !== 'undefined' && disconnectButton) {
+      updateLeaveButton();
+    }
     if (status !== 'disconnected') clearDisconnectTimer();
     const copy = {
       ended: [
         'ホストが共有を終了しました',
         '表示中の画面は、最後に受け取った静止画です。' +
-          '注釈は変更できませんが、PDF・PNG・Markdown保存はできます。',
+          '注釈は変更できませんが、PDF・PNG・Markdown保存はできます。' +
+          '保存したら、このタブは閉じて大丈夫です。',
       ],
       disconnected: [
         'ホストとの接続が切れました',
@@ -2835,7 +2843,8 @@ window.MP_PUSHER_CONFIG = {
           '秒待っても再接続できませんでした。共有は終了したものとして扱います。' +
           '表示中の画面は、最後に受け取った静止画です。' +
           '再び参加するには、ホストに新しい参加コードを出してもらってください。' +
-          '注釈は変更できませんが、PDF・PNG・Markdown保存はできます。',
+          '注釈は変更できませんが、PDF・PNG・Markdown保存はできます。' +
+          '保存したら、このタブは閉じて大丈夫です。',
       ],
       left: [
         '会議から退出しました',
@@ -3743,12 +3752,43 @@ window.MP_PUSHER_CONFIG = {
   function updateLeaveButton() {
     // 退出する stays in the toolbar, visible while watching the
     // shared screen, instead of inside the folded connection panel.
-    disconnectButton.disabled = !(nameConfirmed && hasTransport() &&
-      sessionStatus !== 'left');
+    // Once the meeting is over (host stopped, connection lost for
+    // good, or already left) there is nothing to leave: the
+    // button becomes 閉じる / 退出済み so the display matches
+    // the state instead of offering to leave a finished meeting.
+    const label = disconnectButton.querySelector('.button-label') ||
+      disconnectButton;
+    if (sessionStatus === 'ended' || sessionStatus === 'lost') {
+      label.textContent = '閉じる';
+      disconnectButton.disabled = false;
+      disconnectButton.title =
+        '会議は終了しています。保存したら、このタブを閉じます';
+    } else if (sessionStatus === 'left') {
+      label.textContent = '退出済み';
+      disconnectButton.disabled = true;
+      disconnectButton.title = '既に会議から退出しています';
+    } else {
+      label.textContent = '退出する';
+      disconnectButton.disabled = !(nameConfirmed && hasTransport());
+      disconnectButton.title = disconnectButton.disabled
+        ? 'まだ会議に参加していません'
+        : '会議から退出します（注釈は残り、' +
+          'PDF・PNG・Markdown保存はできます）';
+    }
   }
 
   disconnectButton.addEventListener('click', async () => {
     if (disconnectButton.disabled) return;
+    if (sessionStatus === 'ended' || sessionStatus === 'lost') {
+      // Meeting already over: just close. Browsers only let a
+      // page close itself in some cases, so say what to do when
+      // the tab stays open.
+      window.close();
+      setConnectStatus(
+        '会議は終了しています。保存したら、このタブを' +
+        '閉じて大丈夫です。');
+      return;
+    }
     disconnectButton.disabled = true;
     const wasLocal = localConnected && !dataChannel;
     // Tell the host this is a voluntary leave before closing the
@@ -4522,6 +4562,7 @@ window.MP_PUSHER_CONFIG = {
     renderPageBar();
     showScreenshot();
     updateStatus();
+    updateLeaveButton();
     draw();
     renderViewers();
     scheduleViewingSend(false);
