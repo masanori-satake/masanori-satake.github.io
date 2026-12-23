@@ -599,6 +599,7 @@ button { min-height: 44px; padding: 8px 14px; }
       <summary>困ったときの情報</summary>
       <p id="pusher-diagnostic" class="pusher-diagnostic" hidden>
         まだ情報はありません。</p>
+      <p id="capture-diagnostic" class="pusher-diagnostic"></p>
     </details>
     <details id="manual-connect-panel">
       <summary>接続コード手渡し方式（予備）</summary>
@@ -4091,8 +4092,20 @@ window.MP_PUSHER_CONFIG = {
       if (msg.pageId) {
         screenshots.set(msg.pageId, msg.dataUrl);
         if (msg.viewport) screenshotViewports.set(msg.pageId, msg.viewport);
+        // Image and annotation positions from the same capture
+        // moment, applied together: while capture is paused the
+        // annotations stay where the last image shows them, so
+        // they never drift over a stale image or expose the
+        // subtraction fill underneath (2026-12-23).
+        if (msg.rects && !drag) {
+          for (const [id, rect] of Object.entries(msg.rects)) {
+            const obj = objects.get(id);
+            if (obj && obj.pageId === msg.pageId) Object.assign(obj, rect);
+          }
+        }
       }
       if (!msg.pageId || msg.pageId === viewingPageId) showScreenshot();
+      draw();
       renderViewers();
       scheduleViewingSend(false);
     } else if (msg.type === 'viewing-state') {
@@ -4134,14 +4147,10 @@ window.MP_PUSHER_CONFIG = {
       }
       draw();
     } else if (msg.type === 'object-rects') {
-      // Host-side anchored positions (follow scroll/zoom on host).
-      if (!drag) {
-        for (const [id, rect] of Object.entries(msg.rects || {})) {
-          const obj = objects.get(id);
-          if (obj && obj.pageId === msg.pageId) Object.assign(obj, rect);
-        }
-        draw();
-      }
+      // Deliberately not applied on their own: positions move only
+      // with the screenshot they were captured with (see above).
+      // Applying them while capture is paused moved annotations
+      // over a stale image (real device 2026-12-23).
     } else if (msg.type === 'clear-objects') {
       objects.clear();
       selectedId = null;
@@ -4438,6 +4447,33 @@ window.MP_PUSHER_CONFIG = {
     }
   }
 
+  // Capture state for 困ったときの情報: why the still image is not
+  // updating, and how many frames were dropped/repaired. Lets a
+  // frozen image be split into host-not-presenting vs mismatch
+  // drops from the participant side alone.
+  function renderCaptureDiagnostic(stats) {
+    const el = document.getElementById('capture-diagnostic');
+    if (!el || !stats) return;
+    const reason = {
+      'not-presenting': 'ホストが共有タブを表示していないため停止中',
+      split: '分割表示のため停止中',
+      mismatch: 'スクロール直後のずれで一時停止中',
+      'snapshot-timeout': '注釈の取得待ちで一時停止中',
+      error: '取り込みエラーで一時停止中',
+    }[stats.pausedReason] || '取り込み中';
+    el.textContent = '画面の取り込み: ' + reason +
+      '／送信 ' + (stats.sent || 0) + '回' +
+      '／見送り ' + ((stats.droppedMismatch || 0) +
+        (stats.droppedSnapshotTimeout || 0)) + '回' +
+      '／修復して送信 ' + (stats.repairedMismatch || 0) + '回' +
+      '／連続見送り ' + (stats.consecutiveDrops || 0) + '回' +
+      '／直近のずれ率 ' +
+        Math.round((stats.lastMismatchRatio || 0) * 100) + '%' +
+      '／最終送信 ' + (stats.lastSentAt
+        ? new Date(stats.lastSentAt).toLocaleTimeString('ja-JP')
+        : 'まだ');
+  }
+
   function applyState(state) {
     if (!state) return;
     if (state.archive) {
@@ -4453,6 +4489,7 @@ window.MP_PUSHER_CONFIG = {
       setSessionStatus(pages.size ? 'ended' : 'idle');
     }
     lastPaused = !!state.paused;
+    renderCaptureDiagnostic(state.captureStats);
     hiddenBanner.hidden = state.overlayVisible;
     // Host name-entry setting: applies until this participant has
     // confirmed a name; afterwards changes are for the next joiner.
