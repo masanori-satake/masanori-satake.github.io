@@ -2517,6 +2517,12 @@ window.MP_PUSHER_CONFIG = {
   // the host Chrome exits or the host page freezes; without this
   // the stale still image would keep looking live.
   let lastHostMessageAt = 0;
+  // Screenshot frames actually received here, for diagnostics:
+  // host "sent" vs participant "received" splits a frozen image
+  // into capture-side vs delivery-side.
+  let receivedFrames = 0;
+  let lastFrameAt = null;
+  let lastFrameSeq = null;
   let lastEndedReason = null;
   let laserPoints = []; // {x, y, t} relative coords, local trail
   // Other participants' laser trails, relayed live. Screenshots no
@@ -4176,6 +4182,9 @@ window.MP_PUSHER_CONFIG = {
         showNameGate(msg.settings.nameEntryMode);
       }
     } else if (msg.type === 'screenshot') {
+      receivedFrames++;
+      lastFrameAt = Date.now();
+      if (typeof msg.frameSeq === 'number') lastFrameSeq = msg.frameSeq;
       if (msg.pageId) {
         screenshots.set(msg.pageId, msg.dataUrl);
         if (msg.viewport) screenshotViewports.set(msg.pageId, msg.viewport);
@@ -4496,6 +4505,11 @@ window.MP_PUSHER_CONFIG = {
     colorInput.disabled = !annotate;
     canvas.style.cursor = !annotate ? 'default'
       : tool === 'select' ? 'default' : 'crosshair';
+    if (!annotate && (selectedId || inspectedOtherId) && !drag) {
+      selectedId = null;
+      inspectedOtherId = null;
+      draw();
+    }
     if (!annotate) updateDeleteButton();
     if (sessionStatus === 'ended') {
       statusText.textContent = '終了（保存可）';
@@ -4526,8 +4540,16 @@ window.MP_PUSHER_CONFIG = {
   function renderCaptureDiagnostic(stats) {
     const el = document.getElementById('capture-diagnostic');
     if (!el || !stats) return;
+    const notPresenting = {
+      'window-unfocused': 'ホストのウィンドウにフォーカスが無いため停止中',
+      'window-minimized': 'ホストのウィンドウが最小化されているため停止中',
+      'tab-not-active': 'ホストが別のタブを表示しているため停止中',
+      'unshared-page': 'ホストが共有していないページを表示しているため停止中',
+      'no-shared-tab': '共有タブが無いため停止中',
+    }[stats.notPresentingReason];
     const reason = {
-      'not-presenting': 'ホストが共有タブを表示していないため停止中',
+      'not-presenting': notPresenting ||
+        'ホストが共有タブを表示していないため停止中',
       split: '分割表示のため停止中',
       mismatch: 'スクロール直後のずれで一時停止中',
       'snapshot-timeout': '注釈の取得待ちで一時停止中',
@@ -4535,6 +4557,9 @@ window.MP_PUSHER_CONFIG = {
     }[stats.pausedReason] || '取り込み中';
     el.textContent = '画面の取り込み: ' + reason +
       '／送信 ' + (stats.sent || 0) + '回' +
+      '／受信 ' + receivedFrames + '回' +
+      '／最終受信 ' + (lastFrameAt
+        ? new Date(lastFrameAt).toLocaleTimeString('ja-JP') : 'まだ') +
       '／見送り ' + ((stats.droppedMismatch || 0) +
         (stats.droppedSnapshotTimeout || 0)) + '回' +
       '／修復して送信 ' + (stats.repairedMismatch || 0) + '回' +
@@ -4759,11 +4784,14 @@ window.MP_PUSHER_CONFIG = {
   });
 
   // --- tools ------------------------------------------------------------
+  function setTool(next) {
+    tool = next;
+    document.querySelectorAll('.tool').forEach((b) =>
+      b.classList.toggle('active', b.dataset.tool === next));
+  }
   document.querySelectorAll('.tool').forEach((button) => {
     button.addEventListener('click', () => {
-      tool = button.dataset.tool;
-      document.querySelectorAll('.tool').forEach((b) =>
-        b.classList.toggle('active', b === button));
+      setTool(button.dataset.tool);
       if (tool !== 'select') {
         selectedId = null;
         inspectedOtherId = null;
@@ -4850,6 +4878,14 @@ window.MP_PUSHER_CONFIG = {
     draw();
   });
   document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && document.activeElement !== stickyEditor &&
+        (selectedId || inspectedOtherId)) {
+      selectedId = null;
+      inspectedOtherId = null;
+      updateSelectionUi();
+      draw();
+      return;
+    }
     if ((e.key === 'Delete' || e.key === 'Backspace') &&
         document.activeElement !== nameInput &&
         document.activeElement !== stickyEditor) {
@@ -4886,6 +4922,12 @@ window.MP_PUSHER_CONFIG = {
       obj.text = stickyEditor.value;
       send({ type: 'object-upsert', object: obj });
     }
+    // Editing done: move to the select tool so the handles that
+    // remain on the sticky can be cleared by clicking empty space
+    // (with the sticky tool still active, an empty click would
+    // create another sticky and the selection looked stuck).
+    if (obj && selectedId === obj.id) setTool('select');
+    updateSelectionUi();
     draw();
   }
 
@@ -5001,6 +5043,20 @@ window.MP_PUSHER_CONFIG = {
     }
   });
 
+  // Clicking the dark area outside the host image clears the
+  // selection: that is where people naturally click to deselect,
+  // without first switching to the select tool
+  // (real device 2026-12-23).
+  stageWrap.addEventListener('pointerdown', (e) => {
+    if (e.target !== stageWrap) return;
+    if (selectedId || inspectedOtherId) {
+      selectedId = null;
+      inspectedOtherId = null;
+      updateSelectionUi();
+      draw();
+    }
+  });
+
   canvas.addEventListener('pointerdown', (e) => {
     try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* synthetic event */ }
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -5031,7 +5087,20 @@ window.MP_PUSHER_CONFIG = {
       e.preventDefault();
       return;
     }
-    if (!canAnnotate()) return;
+    if (!canAnnotate()) {
+      // Selection is an editing state: when annotation becomes
+      // impossible (host looking elsewhere, comments off, meeting
+      // ended) the handles must not stay on screen with no way to
+      // clear them -- the tool buttons are disabled then too
+      // (real device 2026-12-23: sticky handles stuck).
+      if (selectedId || inspectedOtherId) {
+        selectedId = null;
+        inspectedOtherId = null;
+        updateSelectionUi();
+        draw();
+      }
+      return;
+    }
     const pos = relPos(e);
     if (tool === 'laser') {
       drag = { kind: 'laser' };
@@ -5393,6 +5462,10 @@ window.MP_PUSHER_CONFIG = {
       identityAssignmentKnown,
       assignedDefaultName,
       selectedId,
+      receivedFrames,
+      lastFrameAt,
+      lastFrameSeq,
+      tool,
       inspectedOtherId,
       selectionStatus: selectionStatus.textContent,
       deleteDisabled: deleteButton.disabled,
