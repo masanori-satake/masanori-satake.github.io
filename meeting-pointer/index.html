@@ -2494,7 +2494,14 @@ window.MP_PUSHER_CONFIG = {
     } catch (e) { /* fall through */ }
     const pick = PALETTE[Math.floor(Math.random() * PALETTE.length)];
     const identity = {
-      ownerId: 'p-' + Math.random().toString(36).slice(2, 10),
+      // Long enough that two participants (or two annotations) in a
+      // big meeting cannot collide into the same identity/object:
+      // a collision would merge two people into one roster entry
+      // with edit rights over each other's annotations.
+      ownerId: 'p-' + (window.crypto && crypto.randomUUID
+        ? crypto.randomUUID()
+        : Math.random().toString(36).slice(2) +
+          Math.random().toString(36).slice(2)),
       name: pick.name,
       color: pick.color,
       nameCustom: false,
@@ -2516,6 +2523,14 @@ window.MP_PUSHER_CONFIG = {
   let currentColor = identity.color;
   let tool = 'laser';
   const objects = new Map(); // id -> object (viewport-relative coords, per page)
+  // Annotation generation as last reported by the host. Clearing all
+  // annotations or starting a new meeting bumps it; an upsert created
+  // under an older generation (still in flight while the host
+  // cleared) is rejected instead of resurrecting after the clear.
+  let objectGeneration = null;
+  // Ids deleted in this generation, with the delete's revision, so a
+  // stale upsert arriving after the delete cannot resurrect locally.
+  const deletedObjectRevs = new Map();
   const pages = new Map(); // pageId -> shared page info from the host
   const screenshots = new Map(); // pageId -> last screenshot dataUrl
   let currentPageId = null; // page the host is presenting
@@ -2732,6 +2747,11 @@ window.MP_PUSHER_CONFIG = {
     }
     nameConfirmed = true;
     nameGateDirty = false;
+    // A (re)join is a new presence: the host dropped our viewing
+    // entry when we left/disconnected, so it must be sent again even
+    // if the page we look at is the same as before. Without this the
+    // viewer chips never showed the rejoined participant.
+    lastViewingSignature = '';
     renderNameGate();
     updateLeaveButton();
     // Introduce ourselves now that the name is settled. On the
@@ -2814,6 +2834,7 @@ window.MP_PUSHER_CONFIG = {
   let lastPresenceSeq = 0;
   let presenceBaselineSet = false; // first sync sets baseline; no replay
   let presenceNoticeTimer = null;
+  let presenceNoticeTexts = []; // recent notices, shown together
   let lastPresenceEvents = [];
   let joinedVia = null; // 'pusher' | 'manual' | null
   let joinedCode = null; // code this participant joined with (Pusher)
@@ -2982,6 +3003,7 @@ window.MP_PUSHER_CONFIG = {
     // is confirmed, so the roster never shows a name the participant
     // has not settled on, and the host syncs the screen only after
     // hello. The gate overlay covers the page meanwhile.
+    lastViewingSignature = '';
     try {
       port.postMessage(nameConfirmed
         ? { type: 'hello', identity }
@@ -3006,6 +3028,16 @@ window.MP_PUSHER_CONFIG = {
   }
 
   function send(msg) {
+    // Stamp the generation this annotation was created/edited under,
+    // so the host can reject it if a clear-all or a new meeting has
+    // superseded it while it was in flight.
+    if (msg && msg.type === 'object-upsert' && msg.object &&
+        typeof objectGeneration === 'number') {
+      msg = {
+        ...msg,
+        object: { ...msg.object, generation: objectGeneration },
+      };
+    }
     if (dataChannel && dataChannel.readyState === 'open' && rtcSend) {
       rtcSend(msg);
     } else if (port) {
@@ -3114,6 +3146,7 @@ window.MP_PUSHER_CONFIG = {
         }
         updateLeaveButton();
         if (nameConfirmed) {
+          lastViewingSignature = '';
           send({ type: 'hello', identity });
         } else {
           // Manual route: the host assigns the color and reports its
@@ -3842,10 +3875,19 @@ window.MP_PUSHER_CONFIG = {
     }
     disconnectButton.disabled = true;
     const wasLocal = localConnected && !dataChannel;
+    const hadLocalPort = !!port;
     // Tell the host this is a voluntary leave before closing the
     // transport, so it is recorded as 退席 rather than a browser
-    // close / network drop (切断).
+    // close / network drop (切断). This page can hold both
+    // transports at once (extension page that also joined by code):
+    // leave on both, or the surviving local connection keeps this
+    // person "connected" on the roster after they left, and its
+    // state broadcasts resurrect the left display here.
     try { send({ type: 'leave' }); } catch (e) {}
+    if (port && dataChannel) {
+      try { port.postMessage({ type: 'leave' }); } catch (e) {}
+    }
+    lastViewingSignature = '';
     await new Promise((resolve) => setTimeout(resolve, 350));
     intentionalRtcDisconnect = true;
     closePusherClient();
@@ -3858,7 +3900,7 @@ window.MP_PUSHER_CONFIG = {
     }
     dataChannel = null;
     rtcSend = null;
-    if (wasLocal && port) {
+    if (port) {
       intentionalLocalLeave = true;
       try { port.disconnect(); } catch (e) { /* already gone */ }
       port = null;
@@ -3871,7 +3913,9 @@ window.MP_PUSHER_CONFIG = {
     setConnectStatus(
       '退出しました。再参加するには、ホストに新しい参加コードを' +
       '出してもらってください。');
-    if (rejoinLocalButton) rejoinLocalButton.hidden = !wasLocal;
+    if (rejoinLocalButton) {
+      rejoinLocalButton.hidden = !(wasLocal || hadLocalPort);
+    }
     // Joining again is a new join: the name gate applies again under
     // whatever mode the host has set by then. The gate itself stays
     // hidden until the next connection, so the last still image and
@@ -3898,7 +3942,16 @@ window.MP_PUSHER_CONFIG = {
 
   // Heartbeat: lets the host tell a silent network drop from a live
   // participant within seconds, instead of waiting for WebRTC ICE
-  // timers alone. It carries no screen or annotation data.
+  // timers alone. It carries no screen or annotation data. Timers
+  // in a hidden tab are throttled hard, so coming back to this tab
+  // heartbeats at once; the host revives a connection it had marked
+  // disconnected for silence instead of stranding this participant.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && nameConfirmed &&
+        hasTransport() && sessionStatus !== 'left') {
+      try { send({ type: 'heartbeat' }); } catch (e) {}
+    }
+  });
   setInterval(() => {
     if (nameConfirmed && hasTransport() && sessionStatus !== 'left') {
       try { send({ type: 'heartbeat' }); } catch (e) {}
@@ -4192,7 +4245,37 @@ window.MP_PUSHER_CONFIG = {
       // warning clears instead of sticking after recovery.
       setSessionStatus('active');
     }
-    if (msg.type === 'host-heartbeat') return;
+    if (msg.type === 'host-heartbeat') {
+      // Self-heal the display judgement: if a state broadcast was
+      // missed, this corrects a stale ホストは共有タブを表示して
+      // いません (or a stale ホスト表示中) within seconds.
+      if (sharing && typeof msg.hostDisplayStatus === 'string' &&
+          (msg.hostDisplayStatus !== hostDisplayStatus ||
+           (msg.currentPageId || null) !== currentPageId)) {
+        hostDisplayStatus = msg.hostDisplayStatus;
+        currentPageId = msg.currentPageId || null;
+        const hostPageId = effectiveHostPageId();
+        if (followMode && hostPageId && viewingPageId !== hostPageId) {
+          setViewingPage(hostPageId);
+        }
+        renderPageBar();
+        updateStatus();
+        draw();
+      }
+      return;
+    }
+    if (msg.type === 'rehello-request') {
+      // The host page marked this connection disconnected (heartbeat
+      // silence while this tab was hidden, or a transient ICE drop)
+      // and it has come back: introduce ourselves again so the host
+      // re-registers presence and re-syncs, instead of this page
+      // looking connected while the host has forgotten it.
+      if (nameConfirmed) {
+        lastViewingSignature = '';
+        send({ type: 'hello', identity });
+      }
+      return;
+    }
     if (msg.type === 'identity-assignment') {
       applyIdentityAssignment(msg.assignment);
       if (!nameConfirmed && msg.settings &&
@@ -4202,6 +4285,15 @@ window.MP_PUSHER_CONFIG = {
     } else if (msg.type === 'screenshot') {
       receivedFrames++;
       lastFrameAt = Date.now();
+      // A frame delayed on the host side (shrinking for the data
+      // channel) can arrive after newer annotation messages, and in
+      // principle after a newer frame: never apply an older frame
+      // over a newer one. frameSeq restarts with the host worker,
+      // so sync / sharing-ended reset the baseline below.
+      if (typeof msg.frameSeq === 'number' && lastFrameSeq != null &&
+          msg.frameSeq <= lastFrameSeq) {
+        return;
+      }
       if (typeof msg.frameSeq === 'number') lastFrameSeq = msg.frameSeq;
       if (msg.pageId) {
         screenshots.set(msg.pageId, msg.dataUrl);
@@ -4210,11 +4302,20 @@ window.MP_PUSHER_CONFIG = {
         // moment, applied together: while capture is paused the
         // annotations stay where the last image shows them, so
         // they never drift over a stale image or expose the
-        // subtraction fill underneath (2026-12-23).
+        // subtraction fill underneath (2026-12-23). A rect captured
+        // before an annotation's latest change (someone moved it
+        // while this frame was being shrunk/sent) must not move it
+        // back: the rect carries the revision it was captured at.
         if (msg.rects && !drag) {
           for (const [id, rect] of Object.entries(msg.rects)) {
             const obj = objects.get(id);
-            if (obj && obj.pageId === msg.pageId) Object.assign(obj, rect);
+            if (!obj || obj.pageId !== msg.pageId) continue;
+            if (typeof rect.rev === 'number' &&
+                typeof obj.rev === 'number' && rect.rev < obj.rev) {
+              continue;
+            }
+            const { rev, ...position } = rect;
+            Object.assign(obj, position);
           }
         }
       }
@@ -4227,6 +4328,11 @@ window.MP_PUSHER_CONFIG = {
       renderViewers();
     } else if (msg.type === 'sync') {
       if (!sessionStartedAt) sessionStartedAt = Date.now();
+      if (typeof msg.generation === 'number') {
+        objectGeneration = msg.generation;
+      }
+      deletedObjectRevs.clear();
+      lastFrameSeq = null;
       objects.clear();
       for (const obj of msg.objects || []) objects.set(obj.id, obj);
       applyState(msg.state);
@@ -4238,22 +4344,63 @@ window.MP_PUSHER_CONFIG = {
       sharing = false;
       currentPageId = null;
       hostDisplayStatus = 'none';
+      lastFrameSeq = null;
       setSessionStatus('ended');
       if (msg.state) applyState(msg.state);
     } else if (msg.type === 'object-upsert' && msg.object) {
-      objects.set(msg.object.id, msg.object);
+      // Ignore copies that are older than what is already here: an
+      // upsert from before a clear-all / previous meeting, a stale
+      // revision overtaken by a newer change, or a move that lost
+      // the race with a delete.
+      const incoming = msg.object;
+      const generation = typeof msg.generation === 'number'
+        ? msg.generation : incoming.generation;
+      if (typeof generation === 'number' &&
+          typeof objectGeneration === 'number' &&
+          generation < objectGeneration) {
+        return;
+      }
+      const existing = objects.get(incoming.id);
+      if (existing && typeof incoming.rev === 'number' &&
+          typeof existing.rev === 'number' &&
+          incoming.rev < existing.rev) {
+        return;
+      }
+      const deletedRev = deletedObjectRevs.get(incoming.id);
+      if (deletedRev != null &&
+          (typeof incoming.rev !== 'number' ||
+            incoming.rev <= deletedRev)) {
+        return;
+      }
+      deletedObjectRevs.delete(incoming.id);
+      objects.set(incoming.id, incoming);
       draw();
     } else if (msg.type === 'object-delete') {
+      const existing = objects.get(msg.id);
+      deletedObjectRevs.set(msg.id,
+        typeof msg.rev === 'number' ? msg.rev
+          : (existing && typeof existing.rev === 'number'
+            ? existing.rev : 0));
       objects.delete(msg.id);
       if (selectedId === msg.id) selectedId = null;
       if (inspectedOtherId === msg.id) inspectedOtherId = null;
+      if (drag && drag.id === msg.id) drag = null;
+      if (editingStickyId === msg.id) closeStickyEditor(false);
       updateSelectionUi();
       draw();
     } else if (msg.type === 'object-rejected') {
-      // The host does not accept comments on that page.
+      // The host does not accept this annotation (comments off,
+      // page stopped, cleared meanwhile, deleted meanwhile, ...):
+      // drop the local copy so this screen agrees with everyone.
+      const existing = objects.get(msg.id);
+      if (existing && typeof existing.rev === 'number') {
+        deletedObjectRevs.set(msg.id, existing.rev);
+      }
       objects.delete(msg.id);
       if (selectedId === msg.id) selectedId = null;
       if (inspectedOtherId === msg.id) inspectedOtherId = null;
+      if (drag && drag.id === msg.id) drag = null;
+      if (editingStickyId === msg.id) closeStickyEditor(false);
       updateSelectionUi();
       draw();
     } else if (msg.type === 'identity') {
@@ -4267,9 +4414,18 @@ window.MP_PUSHER_CONFIG = {
       // Applying them while capture is paused moved annotations
       // over a stale image (real device 2026-12-23).
     } else if (msg.type === 'clear-objects') {
+      if (typeof msg.generation === 'number') {
+        objectGeneration = msg.generation;
+      }
+      for (const obj of objects.values()) {
+        deletedObjectRevs.set(obj.id,
+          typeof obj.rev === 'number' ? obj.rev : 0);
+      }
       objects.clear();
       selectedId = null;
       inspectedOtherId = null;
+      drag = null;
+      if (editingStickyId != null) closeStickyEditor(false);
       updateSelectionUi();
       draw();
     } else if (msg.type === 'laser') {
@@ -4591,6 +4747,9 @@ window.MP_PUSHER_CONFIG = {
 
   function applyState(state) {
     if (!state) return;
+    if (typeof state.objectGeneration === 'number') {
+      objectGeneration = state.objectGeneration;
+    }
     if (state.archive) {
       showResolved = state.archive.showResolved !== false;
     }
@@ -4654,24 +4813,32 @@ window.MP_PUSHER_CONFIG = {
       return;
     }
     if (!events || !events.length) return;
-    const latest = events[events.length - 1];
-    if (latest.seq <= lastPresenceSeq) return;
-    lastPresenceSeq = latest.seq;
-    if (latest.ownerId === identity.ownerId) return;
-    const text = {
-      joined: 'が参加しました',
-      rejoined: 'が再参加しました',
-      left: 'が退席しました',
-      disconnected:
-        'との接続が切れました（ブラウザを閉じたか、' +
-        'ネットワーク切断の可能性があります）',
-    }[latest.kind];
-    if (!text) return;
-    presenceNotice.textContent = latest.name + text;
+    const fresh = events.filter((ev) => ev.seq > lastPresenceSeq);
+    if (!fresh.length) return;
+    lastPresenceSeq = fresh[fresh.length - 1].seq;
+    // Several people joining/leaving at once each broadcast their
+    // own state; showing only the latest event hid everyone else.
+    // Accumulate the recent notices and show them together.
+    for (const ev of fresh) {
+      if (ev.ownerId === identity.ownerId) continue;
+      const text = {
+        joined: 'が参加しました',
+        rejoined: 'が再参加しました',
+        left: 'が退席しました',
+        disconnected:
+          'との接続が切れました（ブラウザを閉じたか、' +
+          'ネットワーク切断の可能性があります）',
+      }[ev.kind];
+      if (text) presenceNoticeTexts.push(ev.name + text);
+    }
+    if (!presenceNoticeTexts.length) return;
+    presenceNoticeTexts = presenceNoticeTexts.slice(-4);
+    presenceNotice.textContent = presenceNoticeTexts.join(' / ');
     presenceNotice.hidden = false;
     clearTimeout(presenceNoticeTimer);
     presenceNoticeTimer = setTimeout(() => {
       presenceNotice.hidden = true;
+      presenceNoticeTexts = [];
     }, 8000);
   }
 
@@ -4790,15 +4957,40 @@ window.MP_PUSHER_CONFIG = {
     draw();
   });
 
+  // The color picker fires 'input' continuously while dragging.
+  // Sending every step floods every other participant with upserts
+  // plus a full state broadcast each; coalesce to a trailing send
+  // (the local color still updates instantly, and 'change' sends
+  // the final value).
+  let colorSendTimer = null;
+  function sendSelectedColor() {
+    const selected = selectedId && objects.get(selectedId);
+    if (selected && selected.ownerId === identity.ownerId) {
+      selected.color = currentColor;
+      send({ type: 'object-upsert', object: selected });
+    }
+  }
   colorInput.addEventListener('input', () => {
     if (!canAnnotate()) return;
     currentColor = colorInput.value;
     const selected = selectedId && objects.get(selectedId);
     if (selected && selected.ownerId === identity.ownerId) {
       selected.color = currentColor;
-      send({ type: 'object-upsert', object: selected });
       draw();
+      if (colorSendTimer == null) {
+        colorSendTimer = setTimeout(() => {
+          colorSendTimer = null;
+          sendSelectedColor();
+        }, 150);
+      }
     }
+  });
+  colorInput.addEventListener('change', () => {
+    if (colorSendTimer != null) {
+      clearTimeout(colorSendTimer);
+      colorSendTimer = null;
+    }
+    if (canAnnotate()) sendSelectedColor();
   });
 
   // --- tools ------------------------------------------------------------
@@ -5166,7 +5358,10 @@ window.MP_PUSHER_CONFIG = {
       // Shape creation by drag; star/triangle also accept a simple click.
       const page = viewingPage();
       const obj = {
-        id: 'o-' + Math.random().toString(36).slice(2, 10),
+        id: 'o-' + (window.crypto && crypto.randomUUID
+          ? crypto.randomUUID()
+          : Math.random().toString(36).slice(2) +
+            Math.random().toString(36).slice(2)),
         pageId: viewingPageId,
         pageUrl: page ? page.url : '',
         pageTitle: page ? page.title : '',
@@ -5420,6 +5615,9 @@ window.MP_PUSHER_CONFIG = {
   window.MPParticipant = {
     buildAgentRequestText,
     buildExportArchive,
+    // For automated checks: deliver a host message as if it arrived
+    // over the transport (out-of-order arrival checks).
+    _handleMessage: handleMessage,
     getState: () => ({
       sharing,
       sessionStatus,
@@ -5436,6 +5634,11 @@ window.MP_PUSHER_CONFIG = {
       viewingPageId,
       pages: Array.from(pages.values()),
       objects: Array.from(objects.values()),
+      objectGeneration,
+      remoteLaserTrails: remoteLaserTrails.map((trail) => ({
+        ownerId: trail.ownerId, pageId: trail.pageId,
+        color: trail.color, points: trail.points.length,
+      })),
       canAnnotate: canAnnotate(),
       connectStatus: connectStatus.textContent,
       pusherJoinStatus: pusherJoinStatus.textContent,
