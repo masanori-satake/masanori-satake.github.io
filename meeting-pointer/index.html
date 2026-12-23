@@ -1052,7 +1052,11 @@ button {
       const label = obj.ownerName;
       const tw = ctx.measureText(label).width;
       const lx = rect.x;
-      const ly = Math.max(0, rect.y - 18);
+      // No clamping to the canvas top: a clamped label stayed
+      // pinned at y=0 after its shape scrolled out, while a sticky
+      // note (name in its header) vanished whole -- inconsistent
+      // (real-device report 2026-12-23). Let the canvas clip it.
+      const ly = rect.y - 18;
       ctx.globalAlpha = 0.9 * baseAlpha;
       ctx.fillStyle = color;
       ctx.fillRect(lx, ly, tw + 8, 16);
@@ -1189,9 +1193,13 @@ button {
         '" rx="' + (w / 2) + '" ry="' + (h / 2) +
         '" fill-opacity="0.12"' + common + '/>';
     } else if (obj.type === 'marker') {
+      // fill must be set explicitly: without it SVG defaults to
+      // black, so the marker rendered gray in the record HTML
+      // while the screen/PNG showed the participant color
+      // (real-device report 2026-12-23).
       shape = '<rect x="' + x + '" y="' + y + '" width="' + w +
-        '" height="' + h + '" fill-opacity="0.35" stroke="none"' +
-        opacity + '/>';
+        '" height="' + h + '" fill="' + color +
+        '" fill-opacity="0.35" stroke="none"' + opacity + '/>';
     } else if (obj.type === 'star') {
       const cx = x + w / 2; const cy = y + h / 2;
       const r = Math.max(w, h) / 2;
