@@ -504,6 +504,8 @@ button {
     </label>
     <button id="delete-button" class="danger-outlined" data-icon="delete"
       title="削除するには、選択ツールで自分の注釈を選んでください" disabled>削除</button>
+    <button id="resolve-button" class="tonal" data-icon="accept"
+      title="解決済みにするには、選択ツールで自分の注釈を選んでください" disabled>解決済みにする</button>
   </div>
   <div class="group selection-guide">
     <span id="selection-status" role="status" aria-live="polite">
@@ -923,6 +925,10 @@ button {
     const options = opts || {};
     const color = obj.color || '#e53935';
     ctx.save();
+    // Resolved annotations stay visible but fade back; carried-over
+    // ones (restored from last meeting's archive) get a dashed frame
+    // and a 前回 tag so nobody mistakes them for today's pointing.
+    if (obj.resolved) ctx.globalAlpha = 0.35;
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
     ctx.lineWidth = Math.max(2, Math.min(rect.w, rect.h) * 0.06);
@@ -995,6 +1001,24 @@ button {
           ctx.strokeRect(cx - size / 2, cy - size / 2, size, size);
         }
       }
+      ctx.restore();
+    }
+
+    if (obj.carriedOver) {
+      ctx.save();
+      ctx.globalAlpha = 0.9;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([6, 4]);
+      ctx.strokeRect(rect.x - 3, rect.y - 3, rect.w + 6, rect.h + 6);
+      ctx.setLineDash([]);
+      ctx.font = 'bold 11px sans-serif';
+      const tag = '前回';
+      const tw = ctx.measureText(tag).width;
+      ctx.fillStyle = color;
+      ctx.fillRect(rect.x + rect.w - tw - 8, rect.y - 17, tw + 8, 15);
+      ctx.fillStyle = '#fff';
+      ctx.fillText(tag, rect.x + rect.w - tw - 4, rect.y - 5);
       ctx.restore();
     }
 
@@ -1429,7 +1453,7 @@ window.MP_PUSHER_CONFIG = {
   const MAX_JOIN_ATTEMPTS = 10; // distinct join requests per code
   const MAX_MESSAGE_AGE_MS = 10 * 60 * 1000;
   const MAX_FUTURE_SKEW_MS = 60 * 1000;
-  const SECRET_PLACEHOLDER = 'REPLACE_WITH_MEETING_POINTER_SECRET';
+  const SECRET_PLACEHOLDER = 'c4f144864845651129c3';
   // Pusher rejects client-event data over 10240 bytes with a
   // non-fatal pusher:error (verified against the real service
   // 2026-12-22). Our envelopes are a few hundred bytes, so this is
@@ -2104,6 +2128,7 @@ window.MP_PUSHER_CONFIG = {
   const colorSwatch = document.getElementById('color-swatch');
   const colorInput = document.getElementById('color-input');
   const deleteButton = document.getElementById('delete-button');
+  const resolveButton = document.getElementById('resolve-button');
   const selectionStatus = document.getElementById('selection-status');
   const stickyEditor = document.getElementById('sticky-editor');
   const viewerToggleButton =
@@ -2118,6 +2143,7 @@ window.MP_PUSHER_CONFIG = {
   // participant is viewing is synced, never scroll or zoom.
   // Independent of the annotation layer's temporary hiding.
   let showViewers = true;
+  let showResolved = true;
   let viewingState = []; // [{ownerId, name, color, pageId, followMode}]
   const screenshotViewports = new Map(); // pageId -> host size at capture
   let ownViewing = null; // last viewing page sent to the host
@@ -2612,6 +2638,17 @@ window.MP_PUSHER_CONFIG = {
       dataChannel.addEventListener('message', (ev) => receive(ev.data));
       dataChannel.addEventListener('open', () => {
         clearRtcConnectWatch();
+        // The join code is single-use. Once connected, drop ?code=
+        // from the URL by history replacement (no reload), so a
+        // later reload or bookmark of this page does not carry a
+        // dead code around.
+        try {
+          const url = new URL(location.href);
+          if (url.searchParams.has('code')) {
+            url.searchParams.delete('code');
+            history.replaceState(null, '', url.toString());
+          }
+        } catch (e) { /* non-URL page; nothing to clean */ }
         updateRtcDiagnostic('接続完了');
         clearDisconnectTimer();
         if (sessionStatus === 'disconnected' || sessionStatus === 'lost' ||
@@ -3999,6 +4036,9 @@ window.MP_PUSHER_CONFIG = {
 
   function applyState(state) {
     if (!state) return;
+    if (state.archive) {
+      showResolved = state.archive.showResolved !== false;
+    }
     sharing = state.sharing;
     if (sharing) {
       if (sessionStatus !== 'active') setSessionStatus('active');
@@ -4136,6 +4176,7 @@ window.MP_PUSHER_CONFIG = {
     ctx.clearRect(0, 0, w, h);
     for (const obj of objects.values()) {
       if (obj.pageId !== viewingPageId) continue;
+      if (obj.resolved && !showResolved) continue;
       window.MPShapes.drawObject(ctx, obj, toPx(obj), {
         label: true,
         selected: obj.id === selectedId,
@@ -4225,6 +4266,14 @@ window.MP_PUSHER_CONFIG = {
     const ownSelected = !!(selected &&
       selected.ownerId === identity.ownerId);
     deleteButton.disabled = !(canAnnotate() && ownSelected);
+    resolveButton.disabled = !(canAnnotate() && ownSelected);
+    resolveButton.textContent = ownSelected && selected.resolved
+      ? '未解決に戻す' : '解決済みにする';
+    resolveButton.title = ownSelected
+      ? (selected.resolved
+        ? '選択中の自分の注釈を未解決に戻します'
+        : '選択中の自分の注釈を解決済みにします（薄く表示されます）')
+      : '解決済みにするには、選択ツールで自分の注釈を選んでください';
     if (ownSelected && canAnnotate()) {
       selectionStatus.textContent =
         '自分の注釈を選択中です。ドラッグで移動、四隅の四角で' +
@@ -4277,6 +4326,21 @@ window.MP_PUSHER_CONFIG = {
   }
 
   deleteButton.addEventListener('click', deleteSelected);
+  resolveButton.addEventListener('click', () => {
+    const selected = selectedId && objects.get(selectedId);
+    if (!canAnnotate() || !selected ||
+        selected.ownerId !== identity.ownerId) return;
+    const resolved = !selected.resolved;
+    selected.resolved = resolved;
+    selected.resolvedBy = resolved ? identity.name : null;
+    selected.resolvedAt = resolved ? Date.now() : null;
+    send({ type: 'object-resolve', id: selected.id, resolved });
+    updateSelectionUi();
+    selectionStatus.textContent = resolved
+      ? '解決済みにしました。薄く表示されます。'
+      : '未解決に戻しました。';
+    draw();
+  });
   document.addEventListener('keydown', (e) => {
     if ((e.key === 'Delete' || e.key === 'Backspace') &&
         document.activeElement !== nameInput &&
@@ -4513,6 +4577,7 @@ window.MP_PUSHER_CONFIG = {
         pageTitle: page ? page.title : '',
         ownerId: identity.ownerId,
         ownerName: identity.name,
+        createdAt: Date.now(),
         type: tool,
         x: pos.x,
         y: pos.y,
