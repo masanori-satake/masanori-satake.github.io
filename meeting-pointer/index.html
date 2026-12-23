@@ -1344,6 +1344,7 @@ button.icon-only .material-symbol { width: 24px; height: 24px; }
   const PRESENCE_LABELS = {
     joined: '参加', rejoined: '再参加',
     left: '退席', disconnected: '切断',
+    'meeting-ended': '会議終了で切断',
   };
 
   function buildRecordHtml(archive, options) {
@@ -1890,7 +1891,7 @@ window.MP_PUSHER_CONFIG = {
   const MAX_JOIN_ATTEMPTS = 10; // distinct join requests per code
   const MAX_MESSAGE_AGE_MS = 10 * 60 * 1000;
   const MAX_FUTURE_SKEW_MS = 60 * 1000;
-  const SECRET_PLACEHOLDER = 'c4f144864845651129c3';
+  const SECRET_PLACEHOLDER = 'REPLACE_WITH_MEETING_POINTER_SECRET';
   // Pusher rejects client-event data over 10240 bytes with a
   // non-fatal pusher:error (verified against the real service
   // 2026-12-22). Our envelopes are a few hundred bytes, so this is
@@ -2570,6 +2571,17 @@ window.MP_PUSHER_CONFIG = {
   // left: this participant disconnected on purpose.
   let sessionStatus = 'idle';
   let disconnectTimer = null;
+  // Meeting epoch this page joined for, and whether the person
+  // explicitly started a (re)join. After a meeting ends or this
+  // participant leaves, host messages must not silently revive
+  // the page into a later meeting: only an explicit join with a
+  // fresh code / manual exchange (or the same-Chrome rejoin
+  // button) clears the barrier. An unexpected drop during a
+  // meeting is different: sessionStatus stays disconnected/lost
+  // with the same epoch, and recovery remains automatic.
+  let currentMeetingEpoch = null;
+  let explicitJoinPending = false;
+  let rejoinPreparedEpoch = null;
   // Last message of any kind from the host (screenshot, state,
   // host-heartbeat). A data channel can stay nominally open after
   // the host Chrome exits or the host page freezes; without this
@@ -2911,6 +2923,70 @@ window.MP_PUSHER_CONFIG = {
     }
   }
 
+  function isEndedBarrier() {
+    return (sessionStatus === 'ended' || sessionStatus === 'left') &&
+      !explicitJoinPending;
+  }
+
+  // Start of an explicit (re)join: fresh join code, manual code
+  // exchange, same-Chrome rejoin button, or first opening of the
+  // same-Chrome participant page. This is the only way past the
+  // ended/left barrier. The name gate applies again after an end.
+  function beginExplicitJoin() {
+    explicitJoinPending = true;
+    rejoinPreparedEpoch = null;
+    if (sessionStatus === 'ended' || sessionStatus === 'left') {
+      nameConfirmed = false;
+      nameEntryMode = null;
+      identityAssignmentKnown = false;
+      assignedDefaultName = null;
+      nameGateDirty = false;
+      nameGate.hidden = true;
+    }
+  }
+
+  function cancelExplicitJoin() {
+    explicitJoinPending = false;
+  }
+
+  // The meeting ended and the host disconnected this page. Keep
+  // the last still image and annotations for export, but make
+  // rejoining a fresh explicit act: old code/manual codes are
+  // cleared, the code inputs are usable again, and no transport
+  // is left that could revive into the next meeting. The connect
+  // panel is not reopened (that would push the stage down); its
+  // summary line carries the next step and stays clickable.
+  function prepareForRejoinAfterEnd(force) {
+    // A late transport-close event must not wipe a new code the
+    // participant already typed for rejoining.
+    if (!force && (explicitJoinPending ||
+        rejoinPreparedEpoch === currentMeetingEpoch)) {
+      return;
+    }
+    rejoinPreparedEpoch = currentMeetingEpoch;
+    explicitJoinPending = false;
+    joinedCode = null;
+    joinAcceptance = { open: false, code: null, expiresAt: null };
+    lastAutoJoinCode = null;
+    joinCodeInputs.forEach((input) => { input.value = ''; });
+    showJoinCodeHint('');
+    closePusherClient();
+    pusherOfferAttemptId = null;
+    if (answerCodeOutput) answerCodeOutput.value = '';
+    if (inviteCodeInput) inviteCodeInput.value = '';
+    if (copyAnswerButton) copyAnswerButton.disabled = true;
+    nameGate.hidden = true;
+    nameConfirmed = false;
+    if (rejoinLocalButton) {
+      rejoinLocalButton.hidden =
+        location.protocol !== 'chrome-extension:';
+    }
+    connectStatus.textContent =
+      'ホストが共有を終了しました。再参加は新しい参加コードで';
+    connectStatus.classList.remove('connected');
+    connectPanelConnected = false;
+  }
+
   // One place owns the session banner so normal end, transport loss, and
   // giving up after the grace period never overwrite each other confusingly.
   // In particular, a data-channel close after the host already announced a
@@ -2934,7 +3010,8 @@ window.MP_PUSHER_CONFIG = {
             : lastEndedReason && lastEndedReason !== 'host-stopped'
               ? 'ホスト側で共有が終わりました'
               : 'ホストが共有を終了しました',
-        '静止画・保存できます。保存したら閉じて大丈夫です',
+        '静止画・保存できます。再参加には新しい参加コードが' +
+        '必要です。保存したら閉じて大丈夫です',
       ],
       disconnected: [
         'ホストとの接続が切れました',
@@ -2946,7 +3023,8 @@ window.MP_PUSHER_CONFIG = {
       ],
       left: [
         '会議から退出しました',
-        '静止画・保存できます',
+        '静止画・保存できます。再参加には新しい参加コードが' +
+        '必要です',
       ],
     }[status];
     if (!copy) {
@@ -3008,7 +3086,8 @@ window.MP_PUSHER_CONFIG = {
     }, DISCONNECT_GRACE_MS);
   }
 
-  function connect() {
+  function connect(explicit) {
+    if (explicit) beginExplicitJoin();
     if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.connect ||
         location.protocol !== 'chrome-extension:') {
       // Standalone single-file page: WebRTC is the only way in.
@@ -3040,6 +3119,15 @@ window.MP_PUSHER_CONFIG = {
       port = null;
       updateLeaveButton();
       if (intentionalLocalLeave) return;
+      // The host disconnected this page because the meeting
+      // ended (or this participant left): do not auto-reconnect.
+      // Recovery auto-reconnect is only for an unexpected drop
+      // during a meeting (active/disconnected, same epoch).
+      if (sessionStatus === 'ended' || sessionStatus === 'left') {
+        if (rejoinLocalButton) rejoinLocalButton.hidden = false;
+        updateLeaveButton();
+        return;
+      }
       if (sessionStatus === 'active') {
         markDisconnected(
           '拡張との接続が切れました。再接続を待っています。' +
@@ -3048,7 +3136,7 @@ window.MP_PUSHER_CONFIG = {
           '秒以内に戻らなければ、共有は終了したものとして扱います。' +
           '注釈は変更できませんが、PDF・PNG・Markdown保存はできます。');
       }
-      setTimeout(connect, 1000);
+      setTimeout(() => connect(false), 1000);
     });
   }
 
@@ -3135,14 +3223,24 @@ window.MP_PUSHER_CONFIG = {
       try { peerConnection.close(); } catch (e) { /* already closed */ }
     }
     peerConnection = new RTCPeerConnection({ iceServers: [] });
+    const pc = peerConnection;
     const receive = window.MPWebRTC.createReceiver(handleMessage);
     {
       dataChannel = peerConnection.createDataChannel('meeting-pointer');
+      const dc = dataChannel;
       rtcSend = window.MPWebRTC.createSender((text) => {
         if (dataChannel.readyState === 'open') dataChannel.send(text);
       });
       dataChannel.addEventListener('message', (ev) => receive(ev.data));
       dataChannel.addEventListener('open', () => {
+        if (pc !== peerConnection || dc !== dataChannel) return;
+        if (isEndedBarrier()) {
+          // A channel from the ended meeting opening late must
+          // not revive this page into a later meeting.
+          try { dc.close(); } catch (e) {}
+          try { pc.close(); } catch (e) {}
+          return;
+        }
         clearRtcConnectWatch();
         // The join code is single-use. Once connected, drop ?code=
         // from the URL by history replacement (no reload), so a
@@ -3157,8 +3255,13 @@ window.MP_PUSHER_CONFIG = {
         } catch (e) { /* non-URL page; nothing to clean */ }
         updateRtcDiagnostic('接続完了');
         clearDisconnectTimer();
-        if (sessionStatus === 'disconnected' || sessionStatus === 'lost' ||
-            sessionStatus === 'left') {
+        if (explicitJoinPending) {
+          // Sync decides active vs waiting-for-sharing; opening
+          // the channel alone is not yet being in the meeting.
+          if (sessionStatus !== 'active') setSessionStatus('idle');
+        } else if (sessionStatus === 'disconnected' ||
+            sessionStatus === 'lost') {
+          // Unexpected-drop recovery within the same meeting.
           setSessionStatus(sharing ? 'active' : 'idle');
         }
         joinedVia = method;
@@ -3181,24 +3284,29 @@ window.MP_PUSHER_CONFIG = {
         }
       });
       dataChannel.addEventListener('close', () => {
+        if (pc !== peerConnection || dc !== dataChannel) return;
         clearRtcConnectWatch();
-        dataChannel = null;
-        rtcSend = null;
+        if (dc === dataChannel) {
+          dataChannel = null;
+          rtcSend = null;
+        }
         updateLeaveButton();
-        setPusherJoinBusy(false);
         if (intentionalRtcDisconnect) {
+          setPusherJoinBusy(false);
           setConnectStatus('退出しました。再参加するには、ホストに新しい参加コードを出してもらってください。');
         } else if (sessionStatus === 'ended') {
-          setConnectStatus('ホストが共有を終了しました');
-        } else {
+          prepareForRejoinAfterEnd(false);
+        } else if (!explicitJoinPending) {
+          setPusherJoinBusy(false);
           setConnectStatus('切断されました。再接続を待っています。');
           if (sessionStatus === 'active' || sharing) markDisconnected();
         }
       });
     }
     peerConnection.addEventListener('connectionstatechange', () => {
+      if (pc !== peerConnection) return;
       updateRtcDiagnostic();
-      const st = peerConnection.connectionState;
+      const st = pc.connectionState;
       if (st === 'connecting') {
         setConnectStatus('接続中…');
       } else if (st === 'failed' || st === 'disconnected') {
@@ -3219,13 +3327,17 @@ window.MP_PUSHER_CONFIG = {
             return;
           }
         }
-        if (!intentionalRtcDisconnect && sessionStatus !== 'ended') {
+        if (!intentionalRtcDisconnect && sessionStatus !== 'ended' &&
+            sessionStatus !== 'left' && !explicitJoinPending) {
           setConnectStatus('切断されました。再接続を待っています。');
           if (sessionStatus === 'active' || sharing) markDisconnected();
         }
       } else if (st === 'connected') {
+        if (isEndedBarrier()) return;
         clearDisconnectTimer();
-        if (sessionStatus === 'disconnected' || sessionStatus === 'lost') {
+        if (!explicitJoinPending &&
+            (sessionStatus === 'disconnected' ||
+             sessionStatus === 'lost')) {
           setSessionStatus(sharing ? 'active' : 'idle');
         }
       }
@@ -3328,6 +3440,7 @@ window.MP_PUSHER_CONFIG = {
   // Like QuickLog-Solo's PWA entry, a failed attempt clears the boxes
   // and returns focus to the first one, ready to type the code again.
   function resetJoinCodeEntry() {
+    cancelExplicitJoin();
     lastAutoJoinCode = null;
     joinCodeInputs.forEach((input) => { input.value = ''; });
     if (joinCodeInputs[0]) joinCodeInputs[0].focus();
@@ -3351,6 +3464,8 @@ window.MP_PUSHER_CONFIG = {
       'ホストに新しい招待リンクをもらってください。',
     attempts: '参加の試行回数が上限に達しました。ホストにコードを再発行してもらってください。',
     closed: 'ホストが受付を閉じました。受付が開いたら、コードを入力し直してください。',
+    'meeting-ended': '会議が終了したため、この参加コードは無効になりました。' +
+      'ホストから新しい参加コードをもらってください。',
   };
 
   // Raw browser errors ("Failed to fetch") tell the participant
@@ -3418,6 +3533,7 @@ window.MP_PUSHER_CONFIG = {
       pusherJoinStatus.textContent = '参加コードは6桁の数字です。';
       return;
     }
+    beginExplicitJoin();
     closePusherClient();
     setPusherJoinBusy(true);
     joinedCode = code;
@@ -3915,8 +4031,16 @@ window.MP_PUSHER_CONFIG = {
     lastViewingSignature = '';
     await new Promise((resolve) => setTimeout(resolve, 350));
     intentionalRtcDisconnect = true;
+    explicitJoinPending = false;
     closePusherClient();
     lastAutoJoinCode = null;
+    joinedCode = null;
+    joinAcceptance = { open: false, code: null, expiresAt: null };
+    joinCodeInputs.forEach((input) => { input.value = ''; });
+    showJoinCodeHint('');
+    if (answerCodeOutput) answerCodeOutput.value = '';
+    if (inviteCodeInput) inviteCodeInput.value = '';
+    if (copyAnswerButton) copyAnswerButton.disabled = true;
     if (dataChannel) {
       try { dataChannel.close(); } catch (e) { /* already closed */ }
     }
@@ -3961,7 +4085,7 @@ window.MP_PUSHER_CONFIG = {
   if (rejoinLocalButton) {
     rejoinLocalButton.addEventListener('click', () => {
       rejoinLocalButton.hidden = true;
-      connect();
+      connect(true);
     });
   }
 
@@ -3973,12 +4097,14 @@ window.MP_PUSHER_CONFIG = {
   // disconnected for silence instead of stranding this participant.
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && nameConfirmed &&
-        hasTransport() && sessionStatus !== 'left') {
+        hasTransport() && sessionStatus !== 'left' &&
+        sessionStatus !== 'ended') {
       try { send({ type: 'heartbeat' }); } catch (e) {}
     }
   });
   setInterval(() => {
-    if (nameConfirmed && hasTransport() && sessionStatus !== 'left') {
+    if (nameConfirmed && hasTransport() && sessionStatus !== 'left' &&
+        sessionStatus !== 'ended') {
       try { send({ type: 'heartbeat' }); } catch (e) {}
     }
     // Host heartbeat arrives about every 5 seconds while sharing.
@@ -4263,14 +4389,47 @@ window.MP_PUSHER_CONFIG = {
 
   function handleMessage(msg) {
     if (!msg || !msg.type) return;
+    // Ended/left barrier: after the whole meeting ended (or this
+    // participant left), a delayed sharing=true state, screenshot
+    // or object from a surviving transport must not revive this
+    // page into a later meeting. Only an explicit join with a
+    // fresh code / manual exchange clears the barrier. A genuine
+    // sharing-ended still applies so the ended display and the
+    // export data stay correct.
+    if (isEndedBarrier() && msg.type !== 'sharing-ended') return;
+    const msgEpoch = typeof msg.meetingEpoch === 'number'
+      ? msg.meetingEpoch
+      : (msg.state && typeof msg.state.meetingEpoch === 'number'
+        ? msg.state.meetingEpoch : null);
     lastHostMessageAt = Date.now();
     if ((sessionStatus === 'disconnected' || sessionStatus === 'lost') &&
-        sharing && msg.type !== 'sharing-ended') {
-      // The host came back (heartbeat/state/screenshot): the stale
-      // warning clears instead of sticking after recovery.
+        sharing && msg.type !== 'sharing-ended' &&
+        (msgEpoch == null || currentMeetingEpoch == null ||
+         msgEpoch === currentMeetingEpoch)) {
+      // The host came back within the same meeting
+      // (heartbeat/state/screenshot): the stale warning clears
+      // instead of sticking after recovery. A different epoch is
+      // a later meeting and is handled as an end below, never as
+      // recovery.
       setSessionStatus('active');
     }
     if (msg.type === 'host-heartbeat') {
+      if (msgEpoch != null && currentMeetingEpoch != null &&
+          msgEpoch !== currentMeetingEpoch && !explicitJoinPending) {
+        if (sessionStatus === 'active' ||
+            sessionStatus === 'disconnected' ||
+            sessionStatus === 'lost') {
+          // This page missed the end and the host already started
+          // a later meeting: it is ended, not recovered.
+          sharing = false;
+          currentPageId = null;
+          hostDisplayStatus = 'none';
+          setSessionStatus('ended');
+          prepareForRejoinAfterEnd(true);
+          updateStatus();
+        }
+        return;
+      }
       // Self-heal the display judgement: if a state broadcast was
       // missed, this corrects a stale ホストは共有タブを表示して
       // いません (or a stale ホスト表示中) within seconds.
@@ -4290,6 +4449,10 @@ window.MP_PUSHER_CONFIG = {
       return;
     }
     if (msg.type === 'rehello-request') {
+      if (msgEpoch != null && currentMeetingEpoch != null &&
+          msgEpoch !== currentMeetingEpoch && !explicitJoinPending) {
+        return;
+      }
       // The host page marked this connection disconnected (heartbeat
       // silence while this tab was hidden, or a transient ICE drop)
       // and it has come back: introduce ourselves again so the host
@@ -4352,6 +4515,13 @@ window.MP_PUSHER_CONFIG = {
       viewingState = msg.viewing || viewingState;
       renderViewers();
     } else if (msg.type === 'sync') {
+      // Decide from the state first: a waiting explicit rejoin and
+      // an ended page keep their last still image/annotations for
+      // export, so a non-sharing sync must not clear them, and a
+      // later meeting's sync must not replace them without an
+      // explicit join.
+      if (msg.state && !applyState(msg.state)) return;
+      if (!msg.state || !msg.state.sharing) return;
       if (!sessionStartedAt) sessionStartedAt = Date.now();
       if (typeof msg.generation === 'number') {
         objectGeneration = msg.generation;
@@ -4360,18 +4530,29 @@ window.MP_PUSHER_CONFIG = {
       lastFrameSeq = null;
       objects.clear();
       for (const obj of msg.objects || []) objects.set(obj.id, obj);
-      applyState(msg.state);
       draw();
     } else if (msg.type === 'state') {
       applyState(msg.state);
     } else if (msg.type === 'sharing-ended') {
+      const endedEpoch = msgEpoch;
+      if (explicitJoinPending && sessionStatus === 'ended' &&
+          endedEpoch != null && endedEpoch === currentMeetingEpoch) {
+        // Duplicate of the end this page already handled, arriving
+        // after the participant started rejoining: do not cancel
+        // the new join.
+        return;
+      }
       lastEndedReason = msg.reason || null;
+      if (endedEpoch != null) currentMeetingEpoch = endedEpoch;
       sharing = false;
       currentPageId = null;
       hostDisplayStatus = 'none';
       lastFrameSeq = null;
       setSessionStatus('ended');
-      if (msg.state) applyState(msg.state);
+      if (msg.state) applyState(msg.state, { fromSharingEnded: true });
+      prepareForRejoinAfterEnd(true);
+      updateStatus();
+      updateLeaveButton();
     } else if (msg.type === 'object-upsert' && msg.object) {
       // Ignore copies that are older than what is already here: an
       // upsert from before a clear-all / previous meeting, a stale
@@ -4785,8 +4966,56 @@ window.MP_PUSHER_CONFIG = {
         : 'まだ');
   }
 
-  function applyState(state) {
-    if (!state) return;
+  function applyState(state, options) {
+    if (!state) return false;
+    const fromSharingEnded = !!(options && options.fromSharingEnded);
+    const epoch = typeof state.meetingEpoch === 'number'
+      ? state.meetingEpoch : null;
+    if (!fromSharingEnded && isEndedBarrier()) return false;
+    if (state.sharing && !explicitJoinPending && !fromSharingEnded &&
+        epoch != null && epoch !== currentMeetingEpoch) {
+      // Sharing state from a later meeting over a transport that
+      // survived the end (or whose end this page missed): never
+      // revive automatically. Rejoining needs a fresh code.
+      if (sessionStatus === 'active' ||
+          sessionStatus === 'disconnected' ||
+          sessionStatus === 'lost') {
+        sharing = false;
+        currentPageId = null;
+        hostDisplayStatus = 'none';
+        setSessionStatus('ended');
+        prepareForRejoinAfterEnd(true);
+        updateStatus();
+        updateLeaveButton();
+      }
+      return false;
+    }
+    if (!state.sharing && !explicitJoinPending && epoch != null &&
+        currentMeetingEpoch != null && epoch < currentMeetingEpoch) {
+      return false; // stale state from an earlier meeting
+    }
+    if (explicitJoinPending && !state.sharing) {
+      // Explicitly joined and waiting for the next sharing (or
+      // for the name gate): update only the join-facing fields.
+      // The ended meeting's pages/annotations/roster stay on
+      // screen for export until the new meeting actually starts.
+      if (epoch != null) currentMeetingEpoch = epoch;
+      sharing = false;
+      currentPageId = null;
+      hostDisplayStatus = 'none';
+      if (!nameConfirmed && state.settings &&
+          state.settings.nameEntryMode) {
+        showNameGate(state.settings.nameEntryMode);
+      }
+      joinAcceptance = state.joinAcceptance ||
+        { open: false, code: null, expiresAt: null };
+      if (sessionStatus !== 'idle') setSessionStatus('idle');
+      updateStatus();
+      updateLeaveButton();
+      draw();
+      return true;
+    }
+    if (epoch != null) currentMeetingEpoch = epoch;
     if (typeof state.objectGeneration === 'number') {
       objectGeneration = state.objectGeneration;
     }
@@ -4795,13 +5024,24 @@ window.MP_PUSHER_CONFIG = {
     }
     sharing = state.sharing;
     if (state.endedReason) lastEndedReason = state.endedReason;
+    let becameEnded = false;
     if (sharing) {
+      explicitJoinPending = false;
+      rejoinPreparedEpoch = null;
       if (sessionStatus !== 'active') setSessionStatus('active');
-    } else if (state.phase === 'ended' || state.endedReason === 'host-stopped') {
+    } else if (state.phase === 'ended' ||
+        state.endedReason === 'host-stopped') {
       if (sessionStatus !== 'ended') setSessionStatus('ended');
-    } else if (sessionStatus === 'active') {
-      // Compatibility with a host that only reports sharing=false.
+      becameEnded = true;
+    } else if (sessionStatus === 'active' ||
+        sessionStatus === 'disconnected' ||
+        sessionStatus === 'lost') {
+      // Sharing stopped without an ended phase (including a
+      // sanitized waiting state after this page reconnected to a
+      // host whose meeting already ended): this page is ended,
+      // with its still image/annotations kept for export.
       setSessionStatus(pages.size ? 'ended' : 'idle');
+      becameEnded = sessionStatus === 'ended';
     }
     lastPaused = !!state.paused;
     renderCaptureDiagnostic(state.captureStats);
@@ -4841,6 +5081,12 @@ window.MP_PUSHER_CONFIG = {
     draw();
     renderViewers();
     scheduleViewingSend(false);
+    if (becameEnded) {
+      prepareForRejoinAfterEnd(true);
+      updateStatus();
+      updateLeaveButton();
+    }
+    return true;
   }
 
   // Join/leave/rejoin of other people, as a short notice. The roster
@@ -4868,6 +5114,7 @@ window.MP_PUSHER_CONFIG = {
         disconnected:
           'との接続が切れました（ブラウザを閉じたか、' +
           'ネットワーク切断の可能性があります）',
+        'meeting-ended': 'は会議終了に伴い切断されました',
       }[ev.kind];
       if (text) presenceNoticeTexts.push(ev.name + text);
     }
@@ -4892,7 +5139,8 @@ window.MP_PUSHER_CONFIG = {
       dot.style.background = person.color || '#757575';
       dot.title = 'この参加者の色';
       const status = person.status === 'left' ? '（退席）'
-        : person.status === 'disconnected' ? '（切断）' : '';
+        : person.status === 'disconnected' ? '（切断）'
+        : person.status === 'meeting-ended' ? '（会議終了で切断）' : '';
       rosterList.append(dot, document.createTextNode(
         person.name + status +
         (person.ownerId === identity.ownerId ? '（あなた）' : '')));
@@ -5853,7 +6101,7 @@ window.MP_PUSHER_CONFIG = {
     }, 'image/png');
   });
 
-  connect();
+  connect(true);
   layoutStage();
 
   // Invite link: ?code=123456 fills the boxes and starts the join, so
