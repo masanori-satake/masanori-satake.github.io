@@ -493,13 +493,45 @@ button { min-height: 44px; padding: 8px 14px; }
 #toolbar .tool { padding: 8px 11px; }
 .selection-guide { max-width: 280px; }
 
+/* 0.5.5: button-centric, layout-stable. Banners overlay the
+   stage instead of pushing it; bars keep fixed height. */
+#selection-status { display: inline-block; min-width: 180px; min-height: 1.5em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+#status-text { display: inline-block; min-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+#roster-bar { min-height: 28px; display: flex; align-items: center; gap: 6px; }
+#page-bar { min-height: 52px; display: flex; align-items: center; gap: 8px; }
+#follow-status { display: inline-block; min-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#session-banner, #hidden-banner, #comments-banner { position: fixed; left: 50%; transform: translateX(-50%); z-index: 60; max-width: min(720px, 92vw); border-radius: 12px; box-shadow: 0 6px 24px rgba(0,0,0,.35); text-align: center; }
+#session-banner { top: 120px; padding: 10px 20px; }
+#session-banner-title { display: inline; font-size: 16px; }
+#session-banner-detail { display: inline; font-size: 14px; margin-left: 8px; }
+#hidden-banner, #comments-banner { bottom: 24px; padding: 8px 16px; }
+#presence-notice { position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%); z-index: 60; }
+#pusher-join-status { min-height: 1.5em; }
+details.info { display: inline-block; }
+details.info > summary { list-style: none; cursor: pointer; min-height: 28px; min-width: 28px; display: inline-flex; align-items: center; justify-content: center; }
+details.info > summary::-webkit-details-marker { display: none; }
+details.info[open] { display: block; }
+
+/* 0.5.5: annotation buttons grouped by meaning (draw / select &
+   fix / view / save), icon-only with tooltip + aria-label.
+   The text label stays in the DOM for screen readers. */
+.tool-group { background: var(--md-surface-container, #211f26); border: 1px solid var(--md-outline-variant, #49454f); border-radius: 14px; padding: 4px; display: inline-flex; align-items: center; gap: 2px; }
+button.icon-only { width: 44px; min-width: 44px; padding: 0; justify-content: center; position: relative; }
+button.icon-only .button-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+button.icon-only .material-symbol { width: 24px; height: 24px; }
+#delete-button { color: #f2b8b5; border-color: rgba(242,184,181,.5); }
+#resolve-button.is-resolved { background: #1e4620; color: #a5d6a7; }
+.exit-button { color: #ffb4ab; border-color: #ba1a1a; background: rgba(186,26,26,.16); }
+.exit-button:not(:disabled):hover { background: rgba(186,26,26,.32); }
+.exit-button:disabled { opacity: .45; }
+
 </style>
 </head>
 <body>
 <div id="name-gate" hidden role="dialog" aria-modal="true" aria-labelledby="name-gate-title">
   <form id="name-gate-card">
     <h1 id="name-gate-title">参加する名前を決めてください</h1>
-    <p id="name-gate-help">ホストの画面が見える前に、名前を確定します。</p>
+    <p id="name-gate-help"></p>
     <label for="name-gate-input">あなたの名前</label>
     <div id="name-gate-row">
       <span id="name-gate-swatch" title="あなたの色"></span>
@@ -515,56 +547,53 @@ button { min-height: 44px; padding: 8px 14px; }
     <span id="color-swatch" title="あなたの色"></span>
     <input id="name-input" type="text" maxlength="24" aria-label="あなたの名前">
   </div>
-  <div class="group tools" role="toolbar" aria-label="注釈ツール">
-    <button data-tool="laser" class="tool active" data-icon="laser" title="ポインター（ドラッグで軌跡を描きます）">ポインター</button>
-    <button data-tool="rect" class="tool" data-icon="rect" title="四角（ドラッグで描きます）">四角</button>
-    <button data-tool="ellipse" class="tool" data-icon="ellipse" title="丸（ドラッグで描きます）">丸</button>
-    <button data-tool="marker" class="tool" data-icon="marker" title="マーカー（ドラッグで帯を描きます）">マーカー</button>
-    <button data-tool="star" class="tool" data-icon="star" title="星印（クリックまたはドラッグで置きます）">星</button>
-    <button data-tool="triangle" class="tool" data-icon="triangle" title="三角印（クリックまたはドラッグで置きます）">三角</button>
-    <button data-tool="sticky" class="tool" data-icon="sticky" title="付箋（クリックで置いて、そのまま入力できます）">付箋</button>
-    <button data-tool="select" class="tool" data-icon="select" title="選択ツール（自分の注釈を選んで移動・大きさ変更・削除）">選択</button>
-  </div>
-  <div class="group">
-    <label class="color-label">色
+  <div class="group tools tool-group" role="toolbar" aria-label="描く">
+    <button data-tool="laser" class="tool icon-only active" data-icon="laser" title="ポインター（ドラッグで軌跡を描きます）" aria-label="ポインター（ドラッグで軌跡を描きます）">ポインター</button>
+    <button data-tool="rect" class="tool icon-only" data-icon="rect" title="四角（ドラッグで描きます）" aria-label="四角（ドラッグで描きます）">四角</button>
+    <button data-tool="ellipse" class="tool icon-only" data-icon="ellipse" title="丸（ドラッグで描きます）" aria-label="丸（ドラッグで描きます）">丸</button>
+    <button data-tool="marker" class="tool icon-only" data-icon="marker" title="マーカー（ドラッグで帯を描きます）" aria-label="マーカー（ドラッグで帯を描きます）">マーカー</button>
+    <button data-tool="star" class="tool icon-only" data-icon="star" title="星印（クリックまたはドラッグで置きます）" aria-label="星印（クリックまたはドラッグで置きます）">星</button>
+    <button data-tool="triangle" class="tool icon-only" data-icon="triangle" title="三角印（クリックまたはドラッグで置きます）" aria-label="三角印（クリックまたはドラッグで置きます）">三角</button>
+    <button data-tool="sticky" class="tool icon-only" data-icon="sticky" title="付箋（クリックで置いて、そのまま入力できます）" aria-label="付箋（クリックで置いて、そのまま入力できます）">付箋</button>
+    <label class="color-label" title="注釈の色">色
       <input id="color-input" type="color" value="#e53935">
     </label>
-    <button id="delete-button" class="danger-outlined" data-icon="delete"
+  </div>
+  <div class="group tool-group" role="group" aria-label="選ぶ・直す">
+    <button data-tool="select" class="tool icon-only" data-icon="select" title="選択（自分の注釈を選んで、隣の削除・解決済みで操作します）" aria-label="選択">選択</button>
+    <button id="delete-button" class="danger-outlined icon-only" aria-label="削除" data-icon="delete"
       title="削除するには、選択ツールで自分の注釈を選んでください" disabled>削除</button>
-    <button id="resolve-button" class="tonal" data-icon="accept"
+    <button id="resolve-button" class="tonal icon-only" aria-label="解決済みにする" data-icon="accept"
       title="解決済みにするには、選択ツールで自分の注釈を選んでください" disabled>解決済みにする</button>
   </div>
   <div class="group selection-guide">
-    <span id="selection-status" role="status" aria-live="polite">
-      削除するには、選択ツールで自分の注釈を選んでください。</span>
+    <span id="selection-status" role="status" aria-live="polite"></span>
   </div>
-  <div class="group zoom-controls" role="group" aria-label="画面の表示倍率">
+  <div class="group zoom-controls tool-group" role="group" aria-label="画面の表示倍率">
     <button id="zoom-out-button" data-icon="zoomOut" title="縮小（100%まで）" aria-label="縮小">−</button>
     <button id="zoom-reset-button" data-icon="zoomReset" title="100%に戻す">100%</button>
     <button id="zoom-in-button" data-icon="zoomIn" title="拡大（300%まで）" aria-label="拡大">＋</button>
   </div>
-  <div class="group">
-    <button id="viewer-toggle-button" class="active" data-icon="group" title="この画面を見ている人の名前チップを表示／非表示">見ている人</button>
-    <button id="agent-request-button" class="tonal" data-icon="agent" title="エージェントとのチャットに貼る依頼文の雛形をコピー">エージェントに依頼</button>
+  <div class="group tool-group" role="group" aria-label="保存・依頼">
+    <button id="viewer-toggle-button" class="active icon-only" aria-label="見ている人を表示／非表示" data-icon="group" title="この画面を見ている人の名前チップを表示／非表示">見ている人</button>
+    <button id="agent-request-button" class="tonal icon-only" aria-label="エージェントに依頼" data-icon="agent" title="エージェントとのチャットに貼る依頼文の雛形をコピー">エージェントに依頼</button>
     <button id="export-pdf-button" class="outlined" data-icon="download" title="全ページの画面と注釈一覧を記録として開き、印刷ダイアログからPDFに保存します">PDF保存</button>
     <button id="export-png-button" class="outlined" data-icon="image" title="今見ているページの画面と注釈を合成したPNGを保存します（LoopやTeamsへ貼る用）">PNG保存</button>
     <button id="export-markdown-button" class="outlined" data-icon="sticky" title="注釈を文章としてMarkdownで保存します（議事メモへ貼る用）">Markdown保存</button>
   </div>
   <div class="group status">
     <span id="status-text">接続中…</span>
-    <button id="disconnect-button" class="danger-outlined destructive"
-      data-icon="logout"
+    <button id="disconnect-button" class="danger-outlined destructive icon-only exit-button" aria-label="退出する"
+      data-icon="disconnect"
       title="会議から退出します（注釈は残り、PDF・PNG・Markdown保存はできます）"
       disabled>退出する</button>
   </div>
 </header>
 <details id="connect-panel" open>
-  <summary>ネットワーク接続（別PCから参加）: <span id="connect-status">未接続</span></summary>
+  <summary title="別PCから参加するときの接続">接続: <span id="connect-status">未接続</span></summary>
   <div class="connect-body">
-    <h3>Ghost-Band 会議参加者ページ</h3>
-    <p>6桁の参加コードを入力してください。揃うと自動で始まります。</p>
     <details id="join-help-panel">
-      <summary>参加コードについて</summary>
+      <summary title="参加コードについて">ⓘ 参加コード</summary>
       <p>空白やハイフンが混ざったコード（例: 123 456、123-456）を
       貼り付けても大丈夫です。
       コードを知っていること自体が参加の資格で、ホストの承認なしに
@@ -574,14 +603,12 @@ button { min-height: 44px; padding: 8px 14px; }
       画面と注釈は、ホストと直接やり取りします。</p>
     </details>
     <p id="pusher-config-warning" class="pusher-config-warning" hidden role="alert">
-      この参加ページでは、まだ参加できません。
-      ホストから送られた招待リンクを開き直してください。
+      この参加ページでは参加できません。
       <a id="pusher-config-rescue-link"
         href="https://masanori-satake.github.io/meeting-pointer/"
         target="_blank" rel="noopener">招待リンクのページを開く</a>
-      それでも同じ表示の場合は、ホストに伝えてください。
     </p>
-    <label>参加コード（6桁・半角数字）</label>
+    <label title="6桁揃うと自動で接続が始まります">参加コード（6桁）</label>
     <div id="join-code-row">
     <div id="join-code-inputs">
       <input type="text" pattern="[0-9]*" inputmode="numeric" maxlength="1" class="join-digit-input" aria-label="参加コード 1桁目" autocomplete="one-time-code" autocapitalize="off" spellcheck="false">
@@ -596,13 +623,13 @@ button { min-height: 44px; padding: 8px 14px; }
     <p id="join-code-hint" class="join-code-hint" role="alert" hidden></p>
     <p id="pusher-join-status"></p>
     <details id="pusher-diagnostic-panel">
-      <summary>困ったときの情報</summary>
+      <summary title="接続や画面取り込みの状態">ⓘ 困ったときの情報</summary>
       <p id="pusher-diagnostic" class="pusher-diagnostic" hidden>
         まだ情報はありません。</p>
       <p id="capture-diagnostic" class="pusher-diagnostic"></p>
     </details>
     <details id="manual-connect-panel">
-      <summary>接続コード手渡し方式（予備）</summary>
+      <summary title="招待リンクが使えないときの予備">ⓘ 手渡し（予備）</summary>
       <p>「招待コードを作る」を押し、出てきた招待コードをホストへ送ってください。
       ホストから返信コードが返ってきたら、下の欄に貼って
       「返信コードを受け付けて接続する」を押してください。</p>
@@ -616,14 +643,13 @@ button { min-height: 44px; padding: 8px 14px; }
       </label>
       <button id="accept-answer-button" class="filled" data-icon="link" title="ホストから受け取った返信コードで接続します">返信コードを受け付けて接続する</button>
     </details>
-    <p>抜けるときは上部の「退出する」を押してください（保存は退出後もできます）。</p>
     <button id="rejoin-local-button" class="tonal" data-icon="join"
       title="同じChromeで会議に再参加します" hidden>同じChromeで再参加する</button>
   </div>
 </details>
-<div id="roster-bar" hidden>参加者: <span id="roster-list"></span></div>
+<div id="roster-bar">参加者: <span id="roster-list"></span></div>
 <div id="presence-notice" hidden role="status" aria-live="polite"></div>
-<div id="page-bar" hidden>
+<div id="page-bar">
   <div id="page-list" role="tablist" aria-label="共有中のタブ"></div>
   <span id="follow-status" role="status" aria-live="polite"></span>
   <button id="follow-button" class="active" data-icon="follow"
@@ -634,7 +660,7 @@ button { min-height: 44px; padding: 8px 14px; }
   <strong id="session-banner-title"></strong>
   <span id="session-banner-detail"></span>
 </div>
-<div id="hidden-banner" hidden>ホストが注釈を隠しています（注釈は保持されています）</div>
+<div id="hidden-banner" hidden title="注釈は保持されています">注釈は非表示中</div>
 <div id="comments-banner" hidden>このページはコメントを受け付けていません（注釈はできません）</div>
 <div id="copy-toast" hidden role="status"></div>
 <main id="stage-shell">
@@ -644,7 +670,7 @@ button { min-height: 44px; padding: 8px 14px; }
       <canvas id="overlay"></canvas>
       <textarea id="sticky-editor" hidden aria-label="付箋のテキスト"
         placeholder="付箋のテキストを入力（Ctrl+Enterで確定）"></textarea>
-      <div id="placeholder">共有が始まると、ここにホストの画面が表示されます。</div>
+      <div id="placeholder" title="共有が始まると、ここにホストの画面が表示されます">共有待ち</div>
     </div>
   </div>
   <div id="viewer-panel" hidden>
@@ -652,7 +678,7 @@ button { min-height: 44px; padding: 8px 14px; }
     <span id="viewer-chips"></span>
   </div>
 </main>
-<details id="hint"><summary>使い方</summary><p> ツールを選んで画面の上をドラッグ／クリックしてください。
+<details id="hint"><summary title="使い方">ⓘ 使い方</summary><p> ツールを選んで画面の上をドラッグ／クリックしてください。
 付箋は配置後にそのまま入力でき、自分の付箋はダブルクリックで編集できます。
 <strong>移動・大きさ変更・削除:</strong>
 選択ツールで自分の注釈をクリックすると、破線の枠と四隅の四角が出ます。
@@ -664,7 +690,7 @@ button { min-height: 44px; padding: 8px 14px; }
 画面は100%がホストの表示範囲の実寸で、300%まで拡大できます
 （Ctrl＋ホイール／ピンチ、倍率表示で100%に戻ります）。
 拡大中はスクロール、Alt＋ドラッグ、または中ボタンドラッグで移動できます。</p></details>
-<p id="icon-license">ボタンアイコン: Material Symbols（Google、Apache License 2.0）</p>
+<details class="info" id="icon-license"><summary title="ライセンス表示" aria-label="ライセンス表示">ⓘ</summary><p>ボタンアイコン: Material Symbols（Google、Apache License 2.0）</p></details>
 <script>
 // Material Symbols (outlined, weight 400) SVG paths, embedded so the
 // participant page works as one offline HTML file with no icon font.
@@ -2838,32 +2864,19 @@ window.MP_PUSHER_CONFIG = {
             : lastEndedReason && lastEndedReason !== 'host-stopped'
               ? 'ホスト側で共有が終わりました'
               : 'ホストが共有を終了しました',
-        '表示中の画面は、最後に受け取った静止画です。' +
-          '注釈は変更できませんが、PDF・PNG・Markdown保存はできます。' +
-          '保存したら、このタブは閉じて大丈夫です。',
+        '静止画・保存できます。保存したら閉じて大丈夫です',
       ],
       disconnected: [
         'ホストとの接続が切れました',
-        '接続が戻るか確認しています。表示中の画面は、最後に受け取った静止画です。' +
-          Math.max(1, Math.round(DISCONNECT_GRACE_MS / 1000)) +
-          '秒以内に戻らなければ、共有は終了したものとして扱います。' +
-          '注釈は変更できませんが、PDF・PNG・Markdown保存はできます。',
+        '再接続を確認中（静止画・保存できます）',
       ],
       lost: [
         'ホストとの接続が切れました',
-        Math.max(1, Math.round(DISCONNECT_GRACE_MS / 1000)) +
-          '秒待っても再接続できませんでした。共有は終了したものとして扱います。' +
-          '表示中の画面は、最後に受け取った静止画です。' +
-          '再び参加するには、ホストに新しい参加コードを出してもらってください。' +
-          '注釈は変更できませんが、PDF・PNG・Markdown保存はできます。' +
-          '保存したら、このタブは閉じて大丈夫です。',
+        '静止画・保存できます。再参加は新しい参加コードで',
       ],
       left: [
         '会議から退出しました',
-        '表示中の画面は、最後に受け取った静止画です。' +
-          '注釈は変更できませんが、PDF・PNG・Markdown保存はできます。' +
-          '再び参加するには、ホストに新しい参加コードを出してもらってください。' +
-          '同じChromeの場合は下の「同じChromeで再参加する」も使えます。',
+        '静止画・保存できます',
       ],
     }[status];
     if (!copy) {
@@ -2876,6 +2889,7 @@ window.MP_PUSHER_CONFIG = {
       sessionBanner.className = status;
       sessionBannerTitle.textContent = copy[0];
       sessionBannerDetail.textContent = detail || copy[1];
+      sessionBanner.title = copy[1];
       closeStickyEditor(false);
       drag = null;
       laserPoints = [];
@@ -2883,25 +2897,23 @@ window.MP_PUSHER_CONFIG = {
       selectedId = null;
       updateDeleteButton();
     }
-    // Ending, disconnecting, or leaving reopens the connection panel
-    // (through setConnectStatus) so the reason and next step are
-    // visible, even on the local route where the transport itself
-    // stays connected. Returning to active with a live transport
-    // folds it again.
+    // Ending, disconnecting, or leaving updates the connection
+    // summary wording only (0.5.5): reopening the panel pushed
+    // the stage down by its full height. The overlay banner and
+    // the toolbar status carry the reason; the panel summary
+    // stays clickable for rejoining by hand.
     if (status === 'ended' || status === 'disconnected' ||
         status === 'lost' || status === 'left') {
-      if (connectPanelConnected) {
-        setConnectStatus(copy ? copy[0] : '未接続');
-      } else {
-        connectPanel.open = true;
-      }
+      connectStatus.textContent = copy ? copy[0] : '未接続';
+      connectStatus.classList.remove('connected');
+      connectPanelConnected = false;
     } else if (status === 'active' && hasTransport() &&
         !connectPanelConnected) {
       setConnectStatus(localConnected
-        ? '同一Chrome内で接続中（別PCから入る場合は参加コードを使ってください）'
+        ? '同一Chrome内で接続中'
         : (joinedVia === 'manual'
-          ? '接続中（接続コード手渡し方式・予備）'
-          : '接続中（Pusher方式）'), true);
+          ? '接続中（手渡し）'
+          : '接続中'), true);
     }
     updateStatus();
     draw();
@@ -2932,8 +2944,8 @@ window.MP_PUSHER_CONFIG = {
       // Standalone single-file page: WebRTC is the only way in.
       connectPanel.open = true;
       placeholder.textContent =
-        'ホストから受け取った6桁の参加コードを、上の欄に入力してください。';
-      setConnectStatus('未接続（参加コードを入力してください）');
+        '参加コードを入力してください';
+      setConnectStatus('未接続');
       statusText.textContent = '未接続';
       return;
     }
@@ -2941,7 +2953,7 @@ window.MP_PUSHER_CONFIG = {
     if (rejoinLocalButton) rejoinLocalButton.hidden = true;
     port = chrome.runtime.connect({ name: 'participant' });
     localConnected = true;
-    setConnectStatus('同一Chrome内で接続中（別PCから入る場合は参加コードを使ってください）', true);
+    setConnectStatus('同一Chrome内で接続中', true);
     // Claim the unique color first; hello waits until the name gate
     // is confirmed, so the roster never shows a name the participant
     // has not settled on, and the host syncs the screen only after
@@ -3070,7 +3082,7 @@ window.MP_PUSHER_CONFIG = {
         }
         joinedVia = method;
         setConnectStatus(method === 'pusher'
-          ? '接続中（Pusher方式）' : '接続中（接続コード手渡し方式・予備）', true);
+          ? '接続中' : '接続中（手渡し）', true);
         if (method === 'pusher') {
           pusherJoinStatus.textContent =
             '接続しました。現在の共有ページ・注釈・参加者名簿を同期しています。';
@@ -3770,19 +3782,20 @@ window.MP_PUSHER_CONFIG = {
     // good, or already left) there is nothing to leave: the
     // button becomes 閉じる / 退出済み so the display matches
     // the state instead of offering to leave a finished meeting.
-    const label = disconnectButton.querySelector('.button-label') ||
-      disconnectButton;
     if (sessionStatus === 'ended' || sessionStatus === 'lost') {
-      label.textContent = '閉じる';
+      window.MPIcons.setButton(disconnectButton, 'close', '閉じる');
+      disconnectButton.setAttribute('aria-label', '閉じる');
       disconnectButton.disabled = false;
       disconnectButton.title =
         '会議は終了しています。保存したら、このタブを閉じます';
     } else if (sessionStatus === 'left') {
-      label.textContent = '退出済み';
+      window.MPIcons.setButton(disconnectButton, 'check', '退出済み');
+      disconnectButton.setAttribute('aria-label', '退出済み');
       disconnectButton.disabled = true;
       disconnectButton.title = '既に会議から退出しています';
     } else {
-      label.textContent = '退出する';
+      window.MPIcons.setButton(disconnectButton, 'disconnect', '退出する');
+      disconnectButton.setAttribute('aria-label', '退出する');
       disconnectButton.disabled = !(nameConfirmed && hasTransport());
       disconnectButton.title = disconnectButton.disabled
         ? 'まだ会議に参加していません'
@@ -4268,7 +4281,7 @@ window.MP_PUSHER_CONFIG = {
       const page = viewingPage();
       placeholder.textContent = page
         ? '「' + page.title + '」の画面を待っています…'
-        : '共有が始まると、ここにホストの画面が表示されます。';
+        : '共有待ち';
     }
     layoutStage();
   }
@@ -4314,7 +4327,7 @@ window.MP_PUSHER_CONFIG = {
   }
 
   function renderPageBar() {
-    pageBar.hidden = pages.size === 0;
+    pageBar.hidden = false;
     const presenting = hostIsPresenting();
     // Following needs a tab the host is actually presenting. While
     // the host displays no shared tab (another app/tab, minimized
@@ -4342,12 +4355,12 @@ window.MP_PUSHER_CONFIG = {
       ? ''
       : (sharing
         ? (hostDisplayStatus === 'unshared'
-          ? 'ホストは同じタブの、共有していないページへ移動しました。そのページは送られていません。最後の共有ページに留まり、ホストが戻ると追従を再開します。'
-          : (followMode
-            ? 'ホストが共有タブを表示していません。最後に見ていたタブに留まり、表示が戻ると追従を再開します。'
-            : 'ホストが共有タブを表示していません。表示が戻ると追従できます。'))
-        : '共有が終了しているため、追従できません。');
-    followStatus.hidden = presenting;
+          ? 'ホストは別ページ（未共有）'
+          : 'ホストは共有タブを表示していません')
+        : '');
+    followStatus.title = presenting ? ''
+      : '最後の共有ページに留まっています。ホストが戻ると追従を再開します';
+    followStatus.hidden = false;
     pageList.textContent = '';
     for (const page of pages.values()) {
       const isHostCurrent = page.pageId === effectiveHostPageId();
@@ -4461,23 +4474,14 @@ window.MP_PUSHER_CONFIG = {
         page.navigatedAway));
     if (page && page.navigatedAway && !page.tabClosed &&
         !page.shareStopped && sessionStatus === 'active') {
-      commentsBanner.textContent =
-        'ホストは同じタブの別のページへ移動しました。移動先のページは' +
-        '共有されていないため送られていません。このページの注釈と' +
-        '最後の画面は残っていますが、新しい注釈はホストがこのページへ' +
-        '戻るまでできません。PDF・PNG・Markdown保存はできます。';
+      commentsBanner.textContent = 'ホストは別ページへ移動（注釈不可・保存可）';
     } else if (page && page.shareStopped && !page.tabClosed &&
         sessionStatus === 'active') {
-      commentsBanner.textContent =
-        'このタブの共有は停止しました。注釈は残っていますが、' +
-        '新しい注釈はできません。PDF・PNG・Markdown保存はできます。';
+      commentsBanner.textContent = '共有停止（注釈不可・保存可）';
     } else if (page && page.tabClosed) {
-      commentsBanner.textContent =
-        'このタブは閉じられました。注釈は残っていますが、新しい注釈はできません。' +
-        'PDF・PNG・Markdown保存はできます。';
+      commentsBanner.textContent = '閉じたタブ（注釈不可・保存可）';
     } else {
-      commentsBanner.textContent =
-        'このページはコメントを受け付けていません（注釈はできません）';
+      commentsBanner.textContent = 'コメント不可';
     }
     agentRequestButton.disabled = !annotate;
     agentRequestButton.title = annotate
@@ -4494,29 +4498,22 @@ window.MP_PUSHER_CONFIG = {
       : tool === 'select' ? 'default' : 'crosshair';
     if (!annotate) updateDeleteButton();
     if (sessionStatus === 'ended') {
-      statusText.textContent = 'ホストが共有を終了しました（静止画・保存できます）';
+      statusText.textContent = '終了（保存可）';
     } else if (sessionStatus === 'disconnected') {
-      statusText.textContent = 'ホストとの接続が切れました（再接続待ち・静止画）';
+      statusText.textContent = '切断（再接続待ち）';
     } else if (sessionStatus === 'lost') {
-      statusText.textContent = 'ホストとの接続が切れました（終了扱い・静止画）';
+      statusText.textContent = '切断（終了扱い）';
     } else if (sessionStatus === 'left') {
-      statusText.textContent = '切断しました（静止画・保存できます）';
+      statusText.textContent = '退出済み（保存可）';
     } else if (!sharing) {
-      statusText.textContent = pages.size
-        ? '共有は終了しています（注釈は保存できます）'
-        : '共有は始まっていません';
+      statusText.textContent = pages.size ? '終了（保存可）' : '共有待ち';
     } else if (page) {
-      statusText.textContent =
-        '共有中: ' + page.title +
+      statusText.textContent = '● 共有中' +
         (followMode
-          ? (effectiveHostPageId() ? '（ホストに追従中）' : '（追従待機中・最後に見ていたタブ）')
-          : '（このページに固定）') +
-        (!effectiveHostPageId()
-          ? (hostDisplayStatus === 'unshared'
-            ? '（ホストは別ページ（未共有）・最後の画面）'
-            : '（ホストは共有タブを表示していません・最後の画面）')
-          : (lastPaused && viewingPageId === effectiveHostPageId()
-            ? '（画面の取り込みは一時停止中）' : ''));
+          ? (effectiveHostPageId() ? '（追従中）' : '（追従待機）')
+          : '（固定）') +
+        (!effectiveHostPageId() ? '（最後の画面）' : '');
+      statusText.title = page.title;
     } else {
       statusText.textContent = '共有中';
     }
@@ -4636,7 +4633,7 @@ window.MP_PUSHER_CONFIG = {
   }
 
   function renderRoster() {
-    rosterBar.hidden = participants.length === 0;
+    rosterBar.hidden = false;
     rosterList.textContent = '';
     participants.forEach((person, index) => {
       if (index) rosterList.appendChild(document.createTextNode('、'));
@@ -4785,34 +4782,30 @@ window.MP_PUSHER_CONFIG = {
       selected.ownerId === identity.ownerId);
     deleteButton.disabled = !(canAnnotate() && ownSelected);
     resolveButton.disabled = !(canAnnotate() && ownSelected);
-    resolveButton.textContent = ownSelected && selected.resolved
+    const resolveLabel = ownSelected && selected.resolved
       ? '未解決に戻す' : '解決済みにする';
+    window.MPIcons.setButton(resolveButton, 'check', resolveLabel);
+    resolveButton.setAttribute('aria-label', resolveLabel);
+    resolveButton.classList.toggle('is-resolved',
+      !!(ownSelected && selected.resolved));
     resolveButton.title = ownSelected
       ? (selected.resolved
         ? '選択中の自分の注釈を未解決に戻します'
         : '選択中の自分の注釈を解決済みにします（薄く表示されます）')
       : '解決済みにするには、選択ツールで自分の注釈を選んでください';
     if (ownSelected && canAnnotate()) {
-      selectionStatus.textContent =
-        '自分の注釈を選択中です。ドラッグで移動、四隅の四角で' +
-        '大きさ変更、「削除」ボタンかDeleteキーで削除できます。';
+      selectionStatus.textContent = '自分の注釈を選択中';
       deleteButton.title = '選択中の自分の注釈を削除します（Deleteキーでも可）';
     } else if (other) {
       selectionStatus.textContent =
-        'これは' + (other.ownerName || '他の参加者') + 'さんの注釈です。' +
-        '移動・大きさ変更・削除はできません。' +
-        '自分の注釈を選ぶと操作できます。';
+        (other.ownerName || '他の参加者') + 'さんの注釈（操作不可）';
       deleteButton.title =
         '他人の注釈は削除できません。選択ツールで自分の注釈を選んでください';
     } else if (!canAnnotate()) {
-      selectionStatus.textContent =
-        'いまは注釈できません。共有中タブでコメント受付が' +
-        '始まると、選択・移動・削除ができます。';
+      selectionStatus.textContent = '注釈不可';
       deleteButton.title = 'いまは注釈できないため削除もできません';
     } else {
-      selectionStatus.textContent =
-        '削除するには、選択ツールで自分の注釈を選んでください。' +
-        '選ぶと四隅の四角で大きさも変えられます。';
+      selectionStatus.textContent = '';
       deleteButton.title =
         '削除するには、選択ツールで自分の注釈を選んでください';
     }
@@ -4837,9 +4830,7 @@ window.MP_PUSHER_CONFIG = {
     selectedId = null;
     inspectedOtherId = null;
     updateSelectionUi();
-    selectionStatus.textContent =
-      '注釈を削除しました。別の注釈を消すときは、選択ツールで' +
-      '自分の注釈を選んでください。';
+    selectionStatus.textContent = '削除しました';
     draw();
   }
 
@@ -4855,8 +4846,7 @@ window.MP_PUSHER_CONFIG = {
     send({ type: 'object-resolve', id: selected.id, resolved });
     updateSelectionUi();
     selectionStatus.textContent = resolved
-      ? '解決済みにしました。薄く表示されます。'
-      : '未解決に戻しました。';
+      ? '解決済みにしました' : '未解決に戻しました';
     draw();
   });
   document.addEventListener('keydown', (e) => {
