@@ -466,6 +466,31 @@ button {
   }
 }
 
+/* UI整理 0.5.0: 44px targets, compact toolbar, folded hint. */
+button { min-height: 44px; padding: 8px 14px; }
+#toolbar { gap: 8px 14px; padding: 8px 12px; }
+#name-input { min-height: 44px; }
+#color-input { width: 44px; height: 36px; }
+.selection-guide { flex: 0 1 auto; max-width: 340px; }
+#selection-status {
+  display: block; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; color: var(--md-on-surface-variant);
+}
+#hint {
+  margin: 0 12px 12px; color: var(--md-on-surface-variant);
+  font-size: 13px; line-height: 1.7;
+}
+#hint summary {
+  min-height: 44px; display: flex; align-items: center;
+  cursor: pointer; font-weight: 600;
+}
+#connect-panel summary { min-height: 44px; display: flex; align-items: center; gap: 6px; }
+#join-help-panel summary, #pusher-diagnostic-panel summary,
+#manual-connect-panel summary { min-height: 40px; display: flex; align-items: center; }
+#name-input { width: 120px; }
+#toolbar .tool { padding: 8px 11px; }
+.selection-guide { max-width: 280px; }
+
 </style>
 </head>
 <body>
@@ -519,8 +544,8 @@ button {
   <div class="group">
     <button id="viewer-toggle-button" class="active" data-icon="group" title="この画面を見ている人の名前チップを表示／非表示">見ている人</button>
     <button id="agent-request-button" class="tonal" data-icon="agent" title="エージェントとのチャットに貼る依頼文の雛形をコピー">エージェントに依頼</button>
-    <button id="export-pdf-button" class="outlined" data-icon="download" title="全ページの画面と注釈一覧を記録として開き、印刷ダイアログからPDFに保存します">PDFとして保存（印刷ダイアログ）</button>
-    <button id="export-png-button" class="outlined" data-icon="image" title="今見ているページの画面と注釈を合成したPNGを保存します（LoopやTeamsへ貼る用）">PNG保存（今のページ）</button>
+    <button id="export-pdf-button" class="outlined" data-icon="download" title="全ページの画面と注釈一覧を記録として開き、印刷ダイアログからPDFに保存します">PDF保存</button>
+    <button id="export-png-button" class="outlined" data-icon="image" title="今見ているページの画面と注釈を合成したPNGを保存します（LoopやTeamsへ貼る用）">PNG保存</button>
     <button id="export-markdown-button" class="outlined" data-icon="sticky" title="注釈を文章としてMarkdownで保存します（議事メモへ貼る用）">Markdown保存</button>
   </div>
   <div class="group status">
@@ -535,17 +560,16 @@ button {
   <summary>ネットワーク接続（別PCから参加）: <span id="connect-status">未接続</span></summary>
   <div class="connect-body">
     <h3>Ghost-Band 会議参加者ページ</h3>
-    <p>ホストから受け取った6桁の参加コードを入力してください。
-    6桁揃うと自動で参加申し込みが始まります。</p>
+    <p>6桁の参加コードを入力してください。揃うと自動で始まります。</p>
     <details id="join-help-panel">
       <summary>参加コードについて</summary>
       <p>空白やハイフンが混ざったコード（例: 123 456、123-456）を
       貼り付けても大丈夫です。
       コードを知っていること自体が参加の資格で、ホストの承認なしに
       自動で接続されます。途中参加でも、
-      現在の共有ページ・注釈・参加者名簿が同期されます。
-      コードを入力するまでは、Pusherへ一切接続しません。
-      Pusherを通るのは開始時の接続情報だけで、画面と注釈は直接やり取りします。</p>
+      現在の共有ページ・注釈・参加者の一覧が見えるようになります。
+      コードを入力するまでは、どこにも接続しません。
+      画面と注釈は、ホストと直接やり取りします。</p>
     </details>
     <p id="pusher-config-warning" class="pusher-config-warning" hidden role="alert">
       Pusher設定が未完了です。ホスト側で専用Pusherアプリのsecretを
@@ -567,9 +591,9 @@ button {
     <p id="join-code-hint" class="join-code-hint" role="alert" hidden></p>
     <p id="pusher-join-status"></p>
     <details id="pusher-diagnostic-panel">
-      <summary>診断表示（問題が起きたとき）</summary>
+      <summary>困ったときの情報</summary>
       <p id="pusher-diagnostic" class="pusher-diagnostic" hidden>
-        まだ診断情報はありません。</p>
+        まだ情報はありません。</p>
     </details>
     <details id="manual-connect-panel">
       <summary>接続コード手渡し方式（予備）</summary>
@@ -586,8 +610,7 @@ button {
       </label>
       <button id="accept-answer-button" class="filled" data-icon="link" title="ホストから受け取った返信コードで接続します">返信コードを受け付けて接続する</button>
     </details>
-    <p>会議から抜けるときは、画面上部の「退出する」を押してください。
-    退出しても注釈は残り、PDF・PNG・Markdown保存はできます。</p>
+    <p>抜けるときは上部の「退出する」を押してください（保存は退出後もできます）。</p>
     <button id="rejoin-local-button" class="tonal" data-icon="join"
       title="同じChromeで会議に再参加します" hidden>同じChromeで再参加する</button>
   </div>
@@ -615,8 +638,7 @@ button {
       <canvas id="overlay"></canvas>
       <textarea id="sticky-editor" hidden aria-label="付箋のテキスト"
         placeholder="付箋のテキストを入力（Ctrl+Enterで確定）"></textarea>
-      <div id="placeholder">共有が始まると、ここにホストの画面が表示されます。<br>
-      ホスト側のタブで拡張アイコンから「共有開始」を押してください。</div>
+      <div id="placeholder">共有が始まると、ここにホストの画面が表示されます。</div>
     </div>
   </div>
   <div id="viewer-panel" hidden>
@@ -624,7 +646,7 @@ button {
     <span id="viewer-chips"></span>
   </div>
 </main>
-<p id="hint">使い方: ツールを選んで画面の上をドラッグ／クリックしてください。
+<details id="hint"><summary>使い方</summary><p> ツールを選んで画面の上をドラッグ／クリックしてください。
 付箋は配置後にそのまま入力でき、自分の付箋はダブルクリックで編集できます。
 <strong>移動・大きさ変更・削除:</strong>
 選択ツールで自分の注釈をクリックすると、破線の枠と四隅の四角が出ます。
@@ -635,7 +657,7 @@ button {
 移動・大きさ変更・削除はできません。
 画面は100%がホストの表示範囲の実寸で、300%まで拡大できます
 （Ctrl＋ホイール／ピンチ、倍率表示で100%に戻ります）。
-拡大中はスクロール、Alt＋ドラッグ、または中ボタンドラッグで移動できます。</p>
+拡大中はスクロール、Alt＋ドラッグ、または中ボタンドラッグで移動できます。</p></details>
 <p id="icon-license">ボタンアイコン: Material Symbols（Google、Apache License 2.0）</p>
 <script>
 // Material Symbols (outlined, weight 400) SVG paths, embedded so the
@@ -1793,7 +1815,7 @@ window.MP_PUSHER_CONFIG = {
   const MAX_JOIN_ATTEMPTS = 10; // distinct join requests per code
   const MAX_MESSAGE_AGE_MS = 10 * 60 * 1000;
   const MAX_FUTURE_SKEW_MS = 60 * 1000;
-  const SECRET_PLACEHOLDER = 'REPLACE_WITH_MEETING_POINTER_SECRET';
+  const SECRET_PLACEHOLDER = 'c4f144864845651129c3';
   // Pusher rejects client-event data over 10240 bytes with a
   // non-fatal pusher:error (verified against the real service
   // 2026-12-22). Our envelopes are a few hundred bytes, so this is
@@ -3213,7 +3235,7 @@ window.MP_PUSHER_CONFIG = {
       ? ' / 設定=' + pusherFingerprint : '') +
       ' / 受信信号(生)=' + pusherRawReceived + '件' +
       ' / ホスト生存信号=' + pusherHostPresence + '件';
-    pusherDiagnostic.textContent = text ? '診断: ' + text + suffix : '';
+    pusherDiagnostic.textContent = text ? '情報: ' + text + suffix : '';
     pusherDiagnostic.hidden = !text;
   }
   function pusherDetailText(detail) {
@@ -4340,8 +4362,14 @@ window.MP_PUSHER_CONFIG = {
         'このページはコメントを受け付けていません（注釈はできません）';
     }
     agentRequestButton.disabled = !annotate;
+    agentRequestButton.title = annotate
+      ? 'エージェントとのチャットに貼る依頼文の雛形をコピー'
+      : '今は注釈できないため、エージェントへの依頼も作れません';
     document.querySelectorAll('.tool').forEach((button) => {
       button.disabled = !annotate;
+      if (!button.dataset.baseTitle) button.dataset.baseTitle = button.title;
+      button.title = annotate ? button.dataset.baseTitle
+        : button.dataset.baseTitle + '（今は注釈できません）';
     });
     colorInput.disabled = !annotate;
     canvas.style.cursor = !annotate ? 'default'
