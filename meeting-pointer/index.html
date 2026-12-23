@@ -2486,6 +2486,12 @@ window.MP_PUSHER_CONFIG = {
   // left: this participant disconnected on purpose.
   let sessionStatus = 'idle';
   let disconnectTimer = null;
+  // Last message of any kind from the host (screenshot, state,
+  // host-heartbeat). A data channel can stay nominally open after
+  // the host Chrome exits or the host page freezes; without this
+  // the stale still image would keep looking live.
+  let lastHostMessageAt = 0;
+  let lastEndedReason = null;
   let laserPoints = []; // {x, y, t} relative coords, local trail
   // Other participants' laser trails, relayed live. Screenshots no
   // longer contain the host overlay, so this is how everyone sees
@@ -2825,7 +2831,13 @@ window.MP_PUSHER_CONFIG = {
     if (status !== 'disconnected') clearDisconnectTimer();
     const copy = {
       ended: [
-        'ホストが共有を終了しました',
+        lastEndedReason === 'shared-tab-closed'
+          ? '共有していたタブが閉じたため、会議が終わりました'
+          : lastEndedReason === 'host-page-closed'
+            ? 'ホストの受付画面が閉じたため、会議が終わりました'
+            : lastEndedReason && lastEndedReason !== 'host-stopped'
+              ? 'ホスト側で共有が終わりました'
+              : 'ホストが共有を終了しました',
         '表示中の画面は、最後に受け取った静止画です。' +
           '注釈は変更できませんが、PDF・PNG・Markdown保存はできます。' +
           '保存したら、このタブは閉じて大丈夫です。',
@@ -2895,9 +2907,9 @@ window.MP_PUSHER_CONFIG = {
     draw();
   }
 
-  function markDisconnected(detail) {
+  function markDisconnected(detail, force) {
     if (sessionStatus === 'ended' || sessionStatus === 'left' ||
-        hasTransport()) {
+        (!force && hasTransport())) {
       return;
     }
     if (sessionStatus !== 'disconnected') {
@@ -2906,7 +2918,9 @@ window.MP_PUSHER_CONFIG = {
     clearDisconnectTimer();
     disconnectTimer = setTimeout(() => {
       disconnectTimer = null;
-      if (!hasTransport() && sessionStatus === 'disconnected') {
+      if (sessionStatus === 'disconnected' &&
+          (!hasTransport() ||
+           Date.now() - lastHostMessageAt > DISCONNECT_GRACE_MS)) {
         setSessionStatus('lost');
       }
     }, DISCONNECT_GRACE_MS);
@@ -3852,6 +3866,18 @@ window.MP_PUSHER_CONFIG = {
     if (nameConfirmed && hasTransport() && sessionStatus !== 'left') {
       try { send({ type: 'heartbeat' }); } catch (e) {}
     }
+    // Host heartbeat arrives about every 5 seconds while sharing.
+    // Fifteen silent seconds means the host is gone or frozen even
+    // if the transport still looks open; fall to disconnected and
+    // then, after the grace period, to lost (ended treatment).
+    if (sessionStatus === 'active' && sharing && lastHostMessageAt &&
+        Date.now() - lastHostMessageAt > 15000) {
+      markDisconnected(
+        'ホストからの応答が止まりました。再接続を待っています。' +
+        '表示中の画面は、最後に受け取った静止画です。' +
+        '注釈は変更できませんが、PDF・PNG・Markdown保存はできます。',
+        true);
+    }
   }, 2000);
 
   function clampZoom(value) {
@@ -4122,6 +4148,14 @@ window.MP_PUSHER_CONFIG = {
 
   function handleMessage(msg) {
     if (!msg || !msg.type) return;
+    lastHostMessageAt = Date.now();
+    if ((sessionStatus === 'disconnected' || sessionStatus === 'lost') &&
+        sharing && msg.type !== 'sharing-ended') {
+      // The host came back (heartbeat/state/screenshot): the stale
+      // warning clears instead of sticking after recovery.
+      setSessionStatus('active');
+    }
+    if (msg.type === 'host-heartbeat') return;
     if (msg.type === 'identity-assignment') {
       applyIdentityAssignment(msg.assignment);
       if (!nameConfirmed && msg.settings &&
@@ -4160,6 +4194,7 @@ window.MP_PUSHER_CONFIG = {
     } else if (msg.type === 'state') {
       applyState(msg.state);
     } else if (msg.type === 'sharing-ended') {
+      lastEndedReason = msg.reason || null;
       sharing = false;
       currentPageId = null;
       hostDisplayStatus = 'none';
@@ -4520,6 +4555,7 @@ window.MP_PUSHER_CONFIG = {
       showResolved = state.archive.showResolved !== false;
     }
     sharing = state.sharing;
+    if (state.endedReason) lastEndedReason = state.endedReason;
     if (sharing) {
       if (sessionStatus !== 'active') setSessionStatus('active');
     } else if (state.phase === 'ended' || state.endedReason === 'host-stopped') {
